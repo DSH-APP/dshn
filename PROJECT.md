@@ -50,7 +50,7 @@ DSH：Hello! It's great to meet you — how can I help today?
 | §7.2 session-history | 🟢 100% | 只增式 `--patch` Cordis 插件 `dshn-session-bridge.mjs`（UDS `/run/dshn-bridge/session-bridge.sock`）+ `SurfaceHistoryFold` + 会话绑定的 `FastChatHandoff` 有界拆包 + 归档与永久删除；损坏文件只读标记，不挪不改 |
 | §7.3 runtime-supervisor | 🟢 95% | 独立 `:runtime` 进程 `RuntimeService`（AIDL）+ `RuntimeSupervisor`：单写文件锁 + 孤儿 PID 清理 + stderr 环形日志 + 5s 看门狗 + 60s 内最多 3 次有界重启 + `TOOL_OUTCOME_UNKNOWN` + `@file:` 大负载传输 |
 | §7.4 env-manager | 🟢 90% | `EnvManager` + Rust `extractor.rs`：APK 内置离线包（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim DSH `0.2.2-rc.5`）零拷贝 SHA-256 事务解压（全路径符号链接越界防护）、`opt/dshn/` 同步、旧版 `.credentials.yaml` 迁移、两阶段 `~/.dsh` 快照与 `session.vN` 回滚兼容校验、容器自检（待补多版本目录切换与协议 `initialize` 升级冒烟） |
-| §7.5 device-bridge | 🟢 95% | `DeviceBridgeMcpServer`（UDS `device-mcp.sock` + 静态 Rust `dshn-mcp-relay`）：13 个固定工具默认全关；无障碍读屏/操控 + **Android 14+–17 后台虚拟屏（`DisplayManager` + `UiAutomation` + `InputManager` + Rust JPEG `jpeg-encoder 0.6.1` + 5 档可选分辨率 + 全动作 `allowed_once` 审计 + 250 ms 观测限频，已绕过 OriginOS `overlay_display_devices` 禁用限制）** + 无线 ADB（NSD/TLS/`tcpip 5555` + `AdbArgvPolicy`）+ 可选标准 `su` Root（`RootCommandPolicy`）+ `ConfirmationBroker` + `AuditLogger`（待补文件交换、通知/分享工具与 SPAKE2+ 配对） |
+| §7.5 device-bridge | 🟢 95% | `DeviceBridgeMcpServer`（UDS `device-mcp.sock` + 静态 Rust `dshn-mcp-relay`）：13 个固定工具默认全关；无障碍读屏/操控 + **Android 14+–17 后台虚拟屏（`DisplayManager` + `UiAutomation` + `InputManager` + Rust JPEG `jpeg-encoder 0.6.1` + 5 档可选分辨率 + 全动作 `allowed_once` 审计 + 250 ms 观测限频，已绕过 OriginOS `overlay_display_devices` 禁用限制）** + 无线 ADB（NSD/TLS/`tcpip 5555` + `AdbArgvPolicy`）+ 可选标准 `su` Root（`RootCommandPolicy`）+ `ConfirmationBroker` + `AuditLogger` + 免电脑 6 位配对码无线调试配对（SPAKE2，`AdbPairingProtocol`，`9927f5d`）（待补文件交换、通知/分享工具） |
 | §7.6 app-ui | 🟢 100% | 对话优先的原生 Material 3 UI（11 模块）：首启向导（`SetupScreen`）→ 对话主页（`ChatScreen`，左侧抽屉按日期分组会话 + 搜索 + 归档/删除 + 插件管理入口、O(N) Markdown 渲染、思考/工具卡片、单行模型与思考强度下拉菜单、**交互式上下文与缓存命中率透视弹窗**）→ **插件管理页（`PluginsScreen`，16 内置包开关 / npm / GitHub / SAF 本地 `.tgz`·`.zip` 导入且安装前均弹权限确认框 + 256 MB 暂存上限与清理 / 一键装 `pnpm`）**、分组设置页、`DeviceBridgeScreen`（含实时虚拟屏预览与分辨率切换）、`TerminalScreen`、`DeviceLabScreen` |
 | §8 威胁模型/bind 集 | 🟢 100% | 仅 bind `/dev` `/proc` `/sys` 与 `0700` `files/bridge:/run/dshn-bridge`（可选显式工作区），禁用备份导出；`files/security/` 出 bind 集且 Root 全模式硬禁；UDS 权限 `0600`；ADB/Root 严苛 `argv` 白名单与逐次确认 |
 | §9 保活 | 🟢 90% | `foregroundServiceType="specialUse"` + 轮次内 `PARTIAL_WAKE_LOCK` + 通知权限/电池白名单引导 + 幽灵进程 `device_config` 指引（含 Root 一键修复） |
@@ -234,10 +234,10 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 | 项 | 状态 | 说明 |
 |---|---|---|
 | **v0.4.0-perf 新功能真机验收** | ⏳ 待装机验收 | 最新 `PluginsScreen`（含 SAF 本地插件导入）、`ContextInspectorMenu` 弹窗、5 档虚拟屏分辨率切换、Fast Chat → ACP 上下文衔接与长流式防截断已过全部 JVM/Rust 单测与 R8 打包，待装机实测 |
-| **设备桥剩余分组（v0.5）** | ⏳ 待实现 | 补齐原设计的文件交换（`Download/DSHN`）、系统交互（通知/震动/分享/打开链接）、按文字点按与 6 位无线 ADB 配对码（SPAKE2+） |
+| **设备桥剩余分组（v0.5）** | ⏳ 待实现 | 补齐原设计的文件交换（`Download/DSHN`）、系统交互（通知/震动/分享/打开链接）、按文字点按（6 位无线 ADB 配对码已在 `9927f5d` 实现） |
 | **升级与数据迁移增强（v0.5）** | ⏳ 待实现 | UI 级 `~/.dsh` 导出/导入备份（防卸载丢数据）、升级支持指定 DSH 版本 + ACP `initialize` 协议冒烟、自定义端点手动拉取 `/models`、DSH 语言同步与 Material You 动态取色 |
 | **P3-6 正式签名与发布** | ⏳ 待配置 | release keystore 托管与 GitHub Releases tagged release 流水线；CI 补充 arm64 真 DSH 协议一致性测试与 Compose 截图回归 |
-| **双机真机基准回归** | ✅ 已实测通过 | `vivo V2352A`（Android 16）与 `vivo V2618A`（Android 17）已完成 `v0.4.0-perf` 冷启动（`~95 ms`）、内存（`88.7 MB` PSS）、8/8 Agent 工具、静态 Rust MCP 与后台虚拟屏（`37 ms` 建屏）实机验证 |
+| **双机真机基准回归** | ✅ 已实测通过 | `vivo V2352A`（Android 16）与 `vivo V2618A`（Android 17）已完成 `v0.4.0-perf-dev` 冷启动（`140 / 115 / 98 ms`）、内存（`102.0 MB` PSS）、8/8 Agent 工具、静态 Rust MCP 与后台虚拟屏（`75.3 ms` 建屏）实机验证（2026-12-08 按 [原始记录](docs/device-tests/2026-11-27-vivo-v2618a-android17/) 更正数字；8/8 Agent 工具一项没有原始输出留档） |
 
 ---
 
@@ -246,7 +246,7 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 | 项 | 状态 | 处置 |
 |---|---|---|
 | ACP 多模态（image/audio）关闭 | 已知 | DSH `0.2.2-rc.5` ACP profile 默认关闭；后续按需补充 `ChatComposer` 选图与 API Peer fallback |
-| ACP Slim 裁剪范围 | 已知（刻意取舍） | 内置离线包裁剪了 196 个桌面/Web/语音/Office 包（含 `libreoffice-kit-wasm`、`sherpa-onnx`）以节省 `79.5 MB` 体积；如需完整 npm 包可在环境页重装或按需安装插件 |
+| ACP Slim 裁剪范围 | 已知（刻意取舍） | 内置离线包裁剪了桌面/Web/语音/Office 类包（含 `libreoffice-kit-wasm`、`sherpa-onnx`）以缩小体积，裁剪规则见 `scripts/env/build-dsh-slim.mjs`（具体个数与节省体积要重建一次环境包后按输出填写）；如需完整 npm 包可在环境页重装或按需安装插件 |
 | `profile-resolution` 启动优化 | 已知（可控） | `EnvManager` 对 `@deepseek-ai/dsh-app-boot` 做 1 处幂等 MIT 启动热优化，上游变更时自动跳过，不阻塞升级 |
 | 协议 pre-stable 漂移 | 风险 | 锁 DSH 目标版本 `0.2.2-rc.5` + 升级前自动快照与自检；后续补充 CI 真 DSH 一致性门禁 |
 | bxroot 同 UID 无沙箱 | 固有约束 | 与 Android 同 UID 且部分内核无 Landlock，已在设置页与文档明示，凭据/审计全出 bind 集 |

@@ -119,22 +119,24 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 
 ### 6.1 Android 17 旗舰机：`vivo V2618A`（SM8850，Android 17 / API 37，1440×3200）
 
-| 指标 | 旧版 `v0.3.2`（同机实测） | 新版 `v0.4.0-perf`（`acb7a8b` 实测） | 变化 |
+> **2026-12-08 更正**：本表冷启动和内存两行原先写的 `95 / 89 / 95 ms`、`88.7 MB` 与归档的原始输出对不上，已改成原始记录（`v0.4.0-perf-dev`，versionCode 6）里的数字：冷启动取 `cold-start-am-start.txt` 的 `TotalTime`，内存取 `meminfo.txt` 的 `:app` `TOTAL`。“ACP 就绪”“运行日志”“真实 Agent 端到端”三行没有对应的原始输出留档，引用前请先复测。
+
+| 指标 | 旧版 `v0.3.2`（同机实测） | 新版 `v0.4.0-perf-dev`（2026-11-27 原始记录） | 变化 |
 |---|---|---|---|
-| **冷启动 `MainActivity`** | `471 ms`（首冷）/ `258 ms`（次冷） | **`95 ms` / `89 ms` / `95 ms`**（最新原始复测见 `docs/device-tests/`） | **进入 ~100 ms 级（快 ~3×–5×）** |
-| **主进程内存 `TOTAL PSS`** | `126.8 MB`（RSS `300.8 MB`） | **`88.7 MB`**（RSS `237.6 MB`；最新复测见 `docs/device-tests/`） | **-38.1 MB（-30%）** |
+| **冷启动 `MainActivity`** | `471 ms`（首冷）/ `258 ms`（次冷） | **`140 ms` / `115 ms` / `98 ms`**（`am start -W` 的 `TotalTime`） | **首冷 471 → 140 ms，约快 3.4 倍** |
+| **主进程内存 `TOTAL PSS`** | `126.8 MB`（RSS `300.8 MB`） | **`102.0 MB`**（`104,495 KB`；RSS `250,204 KB` ≈ `244.3 MB`） | **-24.8 MB（约 -20%）** |
 | **MCP Relay 进程** | 额外 Node 24 V8（`dshn-mcp-relay.mjs`） | **393 KB 静态 Rust `dshn-mcp-relay`** | 消除额外 V8 进程 |
 | **完整 `DSH 0.2.2-rc.5` ACP 就绪** | `3.50 s` | **`2.99 s`**（初次冷启窗口支持 Rust 极速直连） | 更快且开屏可聊 |
 | **运行日志（`日志与诊断`）** | 含旧版中继/凭据报错 | **仅 4 行，0 报错、0 警告** | `[acp] initialize ok` + `session-bridge.sock healthy` |
 | **真实 Agent 端到端** | — | **8/8 工具绿勾通过**（7× `bash` + 1× `mcp__dshn-device-bridge__device_info`） | 跨容器静态 Rust MCP 正常读回本机参数 |
 
-**Android 17（API 37）后台虚拟屏实测（`720×1280 @300dpi`）**：
-- `OPEN` 建屏：**`37.0 ms`**（`display_id=6`，`rust_encoder=true`，`ui_tree_available=true`，`direct_touch_available=true`）
-- `EMPTY_POLL (wait_frame_ms=0)`：**`3.3 ms`**（无锁饥饿）
-- `LAUNCH com.android.settings`：**`164.4 ms`**（后台打开 `SettingsHomepageActivity`）
-- `OBSERVE #1`（Rust JPEG `jpeg-encoder 0.6.1` + 界面树）：**`39.9 ms`**（`58.1 KB` 清晰暗色设置页 + **42 个 UI 节点**）
-- `OBSERVE #2`（FNV-1a 脏帧跳过）：**`3.7 ms`**（`unchanged=true`，`0 B` 图像回传）
-- `TAP` 直接触控注入：**`40.7 ms`**（`direct: true`）；`CLOSE`：**`22.8 ms`**
+**Android 17（API 37）后台虚拟屏实测（`720×1280 @300dpi`，原始输出见 `virtual-display-bench.txt`；2026-12-08 按原始记录更正）**：
+- `OPEN` 建屏：**`75.3 ms`**（`display_id=13`，`rust_encoder=true`，`ui_tree_available=true`，`direct_touch_available=true`）
+- `EMPTY_POLL`：**`2.0 ms`**（`unchanged=true`）
+- `LAUNCH com.android.settings`：**`165.0 ms`**（后台打开 `SettingsHomepageActivity`）
+- `OBSERVE #1`（Rust JPEG `jpeg-encoder 0.6.1` + 界面树）：**`44.3 ms`**（`58,083 B` JPEG + **42 个 UI 节点**）
+- `OBSERVE #2`（FNV-1a 脏帧跳过）：**`1.9 ms`**（`unchanged=true`，不回传图像）
+- `TAP` 直接触控注入：**`40.0 ms`**（`direct: true`）；`CLOSE`：**`24.5 ms`**
 
 ### 6.2 Android 16 实机：`vivo V2352A`（iQOO Z9 Turbo，Android 16 / API 36）
 

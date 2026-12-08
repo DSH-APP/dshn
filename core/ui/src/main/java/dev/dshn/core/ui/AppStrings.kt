@@ -4,11 +4,6 @@ import dev.dshn.app.data.AppLocaleMode
 import dev.dshn.app.data.resolveIsZhLocale
 
 data class UiStrings(
-    val tabChat: String,
-    val tabSessions: String,
-    val tabTerminal: String,
-    val tabLab: String,
-    val tabSettings: String,
     val runtimeStart: String,
     val runtimeRestart: String,
     val runtimeStop: String,
@@ -56,11 +51,6 @@ data class UiStrings(
 
 object AppStrings {
     private val EN = UiStrings(
-        tabChat = "Chat",
-        tabSessions = "Sessions",
-        tabTerminal = "Term",
-        tabLab = "Lab",
-        tabSettings = "Settings",
         runtimeStart = "Start Runtime",
         runtimeRestart = "Restart",
         runtimeStop = "Stop",
@@ -107,11 +97,6 @@ object AppStrings {
     )
 
     private val ZH = UiStrings(
-        tabChat = "对话",
-        tabSessions = "会话",
-        tabTerminal = "终端",
-        tabLab = "试验",
-        tabSettings = "设置",
         runtimeStart = "启动运行时",
         runtimeRestart = "重启",
         runtimeStop = "停止",
