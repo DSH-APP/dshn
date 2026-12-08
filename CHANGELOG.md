@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0-alpha.3 (2026-12-08, preview/dsh-0.2.3-alpha.3 · DSH 0.2.3-alpha.3)
+
+### Added — Pictures come back when a chat is reopened (closes the alpha.2 known gap)
+- History used to show `[Image: image/jpeg]` text for every earlier picture: DSH keeps only the durable attachment reference (`sha256:` id + type / bytes / width / height) in the session file and stores the picture under `DSH_HOME/attachments/v1`.
+- New read-only session-bridge RPC `attachments.image`: validates the reference, then calls DSH's `AttachmentStore.readImage()` (which re-verifies the sha256 and the declared type / size / dimensions) and returns base64. References claiming more than 16 MiB are refused before reading. New AIDL method `readAttachmentImageFromBridge`; large replies still travel through `LargePayloadXfer`.
+- `SurfaceHistoryFold` keeps valid references as `HistoryTurn.images` instead of text. Image-only messages now get their own bubble; invalid references still show `[Image: mime]`; `file` blocks show `[File: name]` instead of raw JSON.
+- Thumbnails load on demand (at most two pictures in flight), cached by reference (it carries the content hash); a picture DSH can no longer read shows an "Image unavailable" tile.
+- Regenerate reads the history pictures back before resending; if any of them cannot be read it is cancelled with a banner instead of silently resending without the picture.
+
+### Fixed — One loopback host list everywhere (review item R2, same change as RC 0.4.0-rc.5)
+- `isLoopbackHost()` accepted all of 127.0.0.0/8, `*.localhost` and the long IPv6 form, while `network_security_config.xml` (cleartext) and the container `NO_PROXY` only covered `localhost` / `127.0.0.1` / `::1`. All three now use `LOOPBACK_HOSTS` (`localhost`, `127.0.0.1`, `::1`; `localhost` no longer includes subdomains). `LoopbackThirdPartyTest` parses the XML and checks the `NO_PROXY` merge against the same list.
+
+### Docs & cleanup
+- PROJECT.md: 6-digit Wireless Debugging pairing is implemented since `9927f5d`; V2618A numbers now match the archived raw records; unverifiable "196 packages / 79.5 MB" removed. `rust-perf-and-virtual-display.md` §6.1 corrected the same way as on RC.
+- Removed the unused `UiStrings.tab*` fields.
+
 ## 0.5.0-alpha.2 (2026-12-05, preview/dsh-0.2.3-alpha.3 · DSH 0.2.3-alpha.3)
 
 ### Fixed — Image attachments
