@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
 > 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-07（`feat/rust-perf-engine` / **`v0.4.0-rc.3`** 离线内置 `pnpm 10.34.9` 自动释放、本地插件导入链路加固、R1 桥接 SHA-256 自愈、上下文详情 `tok/s` 速率与 TTFT 指标、Stitch 二级页面全套视觉重构；与 `preview/dsh-0.2.3-alpha.3` 双渠道独立签名共存；最新真机基准与审查见 [2026-12-02 vivo V2352A 性能报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md) 与 [0.4.0-rc.1 审查报告](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)）。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-08（`feat/rust-perf-engine` / **`v0.4.0-rc.4`** 修复 Android 11–17 无线 ADB `CMD_STLS` STARTTLS 协议升级与 Conscrypt `chooseEngineClientAlias()` mTLS 证书选择、支持 NSD 端口漂移自动重发现与容错重试，已在 vivo V2618A Android 17 真机完成 `transport=TLS` 握手与多条 `device_adb_exec` 实测；叠加 `v0.4.0-rc.3` 离线内置 `pnpm 10.34.9`、本地插件导入加固、上下文详情 `tok/s` 与 Stitch 二级页面重构；与 `preview/dsh-0.2.3-alpha.3` 双渠道独立签名共存；最新真机基准与审查见 [2026-12-02 vivo V2352A 性能报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md) 与 [0.4.0-rc.1 审查报告](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)）。
 
 ---
 

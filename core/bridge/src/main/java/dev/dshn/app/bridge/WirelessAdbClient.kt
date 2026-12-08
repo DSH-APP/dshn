@@ -47,6 +47,7 @@ import java.util.TimeZone
 import javax.crypto.Cipher
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509ExtendedKeyManager
@@ -266,6 +267,26 @@ class WirelessAdbClient(
     }
 
     /**
+     * Runs a short-lived NSD discovery window to find the active `_adb-tls-connect._tcp.` endpoint
+     * (useful when Android Wireless Debugging rotated to a fresh ephemeral port).
+     */
+    suspend fun discoverConnectEndpointOnce(
+        preferredHost: String? = null,
+        timeoutMs: Long = 3_500L
+    ): DiscoveredAdbEndpoint? {
+        if (androidContext == null) {
+            return awaitConnectEndpoint(preferredHost = preferredHost, timeoutMs = 100L)
+        }
+        val owner = "oneshot_${System.nanoTime()}"
+        acquireDiscovery(owner)
+        return try {
+            awaitConnectEndpoint(preferredHost = preferredHost, timeoutMs = timeoutMs)
+        } finally {
+            releaseDiscovery(owner)
+        }
+    }
+
+    /**
      * Executes Android 11+ Wireless Debugging pairing (`_adb-tls-pairing._tcp.`) directly on-device
      * using TLSv1.3 + RFC 5705 exporter + BoringSSL SPAKE2-Ed25519 + AES-128-GCM PeerInfo exchange.
      */
@@ -346,6 +367,17 @@ class WirelessAdbClient(
         )
     }
 
+    private data class AdbConnection(
+        val socket: Socket,
+        val inp: InputStream,
+        val out: OutputStream,
+        val usedTls: Boolean
+    ) : java.io.Closeable {
+        override fun close() {
+            runCatching { socket.close() }
+        }
+    }
+
     suspend fun executeAllowed(
         host: String,
         port: Int,
@@ -354,80 +386,124 @@ class WirelessAdbClient(
         transportMode: AdbTransportMode = AdbTransportMode.AUTO
     ): AdbExecResult = withContext(Dispatchers.IO) {
         val (privateKey, cert) = loadOrCreateIdentity()
-        val pubKey = cert.publicKey as RSAPublicKey
-        val usePlainTcp = when (transportMode) {
-            AdbTransportMode.PLAIN_TCP -> true
-            AdbTransportMode.TLS -> false
-            AdbTransportMode.AUTO -> port == 5555
-        }
-        val socket: Socket = if (usePlainTcp) {
-            openPlainTcpSocket(host, port, timeoutMs)
-        } else {
-            openTlsSocket(host, port, privateKey, cert, timeoutMs)
-        }
-        socket.use { sock ->
-            val inp = sock.inputStream
-            val out = sock.outputStream
-            performCnxnHandshake(
-                sock = sock,
-                inp = inp,
-                out = out,
-                privateKey = privateKey,
-                publicKey = pubKey,
-                baseTimeoutMs = timeoutMs,
-                allowPublicKeyAuth = usePlainTcp
-            )
-            runShellV2Stream(inp, out, allowed)
+        openAdbConnection(
+            host = host,
+            port = port,
+            privateKey = privateKey,
+            cert = cert,
+            timeoutMs = timeoutMs,
+            transportMode = transportMode
+        ).use { conn ->
+            runShellV2Stream(conn.inp, conn.out, allowed)
         }
     }
 
-    private fun performCnxnHandshake(
-        sock: Socket,
-        inp: InputStream,
-        out: OutputStream,
+    /**
+     * Connects to an `adbd` endpoint using the AOSP ADB handshake:
+     * 1. Opens plain TCP and sends `CMD_CNXN`.
+     * 2. On Android 11+ Wireless Debugging (`_adb-tls-connect._tcp.`), `adbd` replies with
+     *    `CMD_STLS`; we echo `CMD_STLS`, upgrade the socket in-place to mutual TLSv1.3 with our
+     *    paired RSA client certificate, and then receive `adbd`'s encrypted `CMD_CNXN`.
+     * 3. On plain-TCP ADB (`adb tcpip 5555`), `adbd` replies with `CMD_AUTH` / `CMD_CNXN`.
+     */
+    private fun openAdbConnection(
+        host: String,
+        port: Int,
         privateKey: PrivateKey,
-        publicKey: RSAPublicKey,
-        baseTimeoutMs: Int,
-        allowPublicKeyAuth: Boolean
-    ) {
-        val banner = "host::features=shell_v2,cmd\u0000".toByteArray(Charsets.UTF_8)
-        writeAdbPacket(out, CMD_CNXN, VERSION, MAX_PAYLOAD, banner)
+        cert: X509Certificate,
+        timeoutMs: Int,
+        transportMode: AdbTransportMode
+    ): AdbConnection {
+        val pubKey = cert.publicKey as RSAPublicKey
+        val tcp = openPlainTcpSocket(host, port, timeoutMs)
+        var activeSocket: Socket = tcp
+        try {
+            var inp = tcp.inputStream
+            var out = tcp.outputStream
+            var usedTls = false
 
-        var sentSignature = false
-        var sentPubKey = false
-        while (true) {
-            val pkt = readAdbPacket(inp)
-            when (pkt.command) {
-                CMD_CNXN -> {
-                    runCatching { sock.soTimeout = baseTimeoutMs }
-                    return
-                }
-                CMD_AUTH -> {
-                    if (pkt.arg0 != ADB_AUTH_TOKEN) {
-                        throw IllegalStateException("Unexpected ADB auth subtype: ${pkt.arg0}")
-                    }
-                    when {
-                        !sentSignature -> {
-                            sentSignature = true
-                            val sig = signAdbToken(privateKey, pkt.payload)
-                            writeAdbPacket(out, CMD_AUTH, ADB_AUTH_SIGNATURE, 0, sig)
-                        }
-                        allowPublicKeyAuth && !sentPubKey -> {
-                            sentPubKey = true
-                            runCatching { sock.soTimeout = maxOf(baseTimeoutMs, 30_000) }
-                            val keyPayload = (formatAdbPublicKeyLine(publicKey) + "\u0000")
-                                .toByteArray(Charsets.UTF_8)
-                            writeAdbPacket(out, CMD_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, keyPayload)
-                        }
-                        else -> throw IllegalStateException(
-                            "ADB key rejected or confirmation timed out. Approve 'Allow USB debugging' on device."
+            val banner = "host::features=shell_v2,cmd\u0000".toByteArray(Charsets.UTF_8)
+            writeAdbPacket(out, CMD_CNXN, VERSION, MAX_PAYLOAD, banner)
+
+            var sentSignature = false
+            var sentPubKey = false
+            while (true) {
+                val pkt = try {
+                    readAdbPacket(inp)
+                } catch (e: Exception) {
+                    if (usedTls && (e is EOFException || e is javax.net.ssl.SSLException)) {
+                        throw IllegalStateException(
+                            "无线 ADB TLS 证书校验未通过（${e.message ?: "connection closed"}），请先在「开发者选项 › 无线调试」中重新完成配对。",
+                            e
                         )
                     }
+                    throw e
                 }
-                else -> throw IllegalStateException(
-                    "Unexpected ADB handshake command 0x${pkt.command.toString(16)}"
-                )
+                when (pkt.command) {
+                    CMD_STLS -> {
+                        if (transportMode == AdbTransportMode.PLAIN_TCP) {
+                            throw IllegalStateException(
+                                "ADB 服务端要求 STLS 加密升级，但当前传输模式为 PLAIN_TCP。"
+                            )
+                        }
+                        if (usedTls) {
+                            throw IllegalStateException("Unexpected duplicate ADB STLS packet")
+                        }
+                        val stlsVersion = if (pkt.arg0 != 0) pkt.arg0 else STLS_VERSION
+                        writeAdbPacket(out, CMD_STLS, stlsVersion, 0, ByteArray(0))
+                        val ssl = upgradeSocketToTls(tcp, host, port, privateKey, cert, timeoutMs)
+                        activeSocket = ssl
+                        inp = ssl.inputStream
+                        out = ssl.outputStream
+                        usedTls = true
+                    }
+                    CMD_CNXN -> {
+                        if (transportMode == AdbTransportMode.TLS && !usedTls) {
+                            throw IllegalStateException(
+                                "ADB 服务端未发起 STLS 握手（明文 CNXN），已拒绝非 TLS 连接。"
+                            )
+                        }
+                        runCatching { activeSocket.soTimeout = timeoutMs }
+                        return AdbConnection(activeSocket, inp, out, usedTls)
+                    }
+                    CMD_AUTH -> {
+                        if (transportMode == AdbTransportMode.TLS && !usedTls) {
+                            throw IllegalStateException(
+                                "ADB 服务端未发起 STLS 握手（明文 AUTH），已拒绝非 TLS 连接。"
+                            )
+                        }
+                        if (pkt.arg0 != ADB_AUTH_TOKEN) {
+                            throw IllegalStateException("Unexpected ADB auth subtype: ${pkt.arg0}")
+                        }
+                        when {
+                            !sentSignature -> {
+                                sentSignature = true
+                                val sig = signAdbToken(privateKey, pkt.payload)
+                                writeAdbPacket(out, CMD_AUTH, ADB_AUTH_SIGNATURE, 0, sig)
+                            }
+                            !usedTls && !sentPubKey -> {
+                                sentPubKey = true
+                                runCatching { activeSocket.soTimeout = maxOf(timeoutMs, 30_000) }
+                                val keyPayload = (formatAdbPublicKeyLine(pubKey) + "\u0000")
+                                    .toByteArray(Charsets.UTF_8)
+                                writeAdbPacket(out, CMD_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, keyPayload)
+                            }
+                            else -> throw IllegalStateException(
+                                "ADB key rejected or confirmation timed out. Approve 'Allow USB debugging' on device."
+                            )
+                        }
+                    }
+                    else -> throw IllegalStateException(
+                        "Unexpected ADB handshake command 0x${pkt.command.toString(16)}"
+                    )
+                }
             }
+        } catch (t: Throwable) {
+            runCatching { activeSocket.close() }
+            if (activeSocket !== tcp) {
+                runCatching { tcp.close() }
+            }
+            throw t
         }
     }
 
@@ -499,23 +575,26 @@ class WirelessAdbClient(
         host: String,
         port: Int,
         transportMode: AdbTransportMode = AdbTransportMode.AUTO
-    ): Result<String> = runCatching {
-        val resolvedMode = when (transportMode) {
-            AdbTransportMode.PLAIN_TCP -> "TCP"
-            AdbTransportMode.TLS -> "TLS"
-            AdbTransportMode.AUTO -> if (port == 5555) "TCP" else "TLS"
-        }
-        val res = executeAllowed(
-            host = host,
-            port = port,
-            allowed = AdbArgvPolicy.PolicyDecision.Allowed(
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (privateKey, cert) = loadOrCreateIdentity()
+            val allowed = AdbArgvPolicy.PolicyDecision.Allowed(
                 argv = listOf("getprop", "ro.product.model"),
                 shellCommand = AdbArgvPolicy.formatShellCommand(listOf("getprop", "ro.product.model"))
-            ),
-            timeoutMs = 10_000,
-            transportMode = transportMode
-        )
-        "transport=$resolvedMode, exit=${res.exitCode}, model=${res.stdout.trim()}"
+            )
+            openAdbConnection(
+                host = host,
+                port = port,
+                privateKey = privateKey,
+                cert = cert,
+                timeoutMs = 10_000,
+                transportMode = transportMode
+            ).use { conn ->
+                val res = runShellV2Stream(conn.inp, conn.out, allowed)
+                val resolvedMode = if (conn.usedTls) "TLS" else "TCP"
+                "transport=$resolvedMode, exit=${res.exitCode}, model=${res.stdout.trim()}"
+            }
+        }
     }
 
     /**
@@ -622,41 +701,27 @@ class WirelessAdbClient(
     ): AdbRawShellSession = withContext(Dispatchers.IO) {
         val cmd = VirtualDisplayController.buildAgentShellCommand(apkPath, nativeLibDir)
         val (privateKey, cert) = loadOrCreateIdentity()
-        val pubKey = cert.publicKey as RSAPublicKey
-        val usePlainTcp = when (transportMode) {
-            AdbTransportMode.PLAIN_TCP -> true
-            AdbTransportMode.TLS -> false
-            AdbTransportMode.AUTO -> port == 5555
-        }
-        val socket: Socket = if (usePlainTcp) {
-            openPlainTcpSocket(host, port, 15_000)
-        } else {
-            openTlsSocket(host, port, privateKey, cert, 15_000)
-        }
+        val conn = openAdbConnection(
+            host = host,
+            port = port,
+            privateKey = privateKey,
+            cert = cert,
+            timeoutMs = 15_000,
+            transportMode = transportMode
+        )
         try {
-            val inp = socket.inputStream
-            val out = socket.outputStream
-            performCnxnHandshake(
-                sock = socket,
-                inp = inp,
-                out = out,
-                privateKey = privateKey,
-                publicKey = pubKey,
-                baseTimeoutMs = 15_000,
-                allowPublicKeyAuth = usePlainTcp
-            )
             // Keep socket blocking cleanly while reading long-lived agent responses
-            socket.soTimeout = 0
+            conn.socket.soTimeout = 0
             val localId = 1
             val service = "shell,v2,raw:$cmd\u0000".toByteArray(Charsets.UTF_8)
-            writeAdbPacket(out, CMD_OPEN, localId, 0, service)
-            val openReply = readAdbPacket(inp)
+            writeAdbPacket(conn.out, CMD_OPEN, localId, 0, service)
+            val openReply = readAdbPacket(conn.inp)
             if (openReply.command != CMD_OKAY || openReply.arg0 == 0) {
                 throw IllegalStateException("ADB refused virtual display agent stream (cmd=0x${openReply.command.toString(16)})")
             }
-            AdbRawShellSession(socket, inp, out, localId, openReply.arg0)
+            AdbRawShellSession(conn.socket, conn.inp, conn.out, localId, openReply.arg0)
         } catch (t: Throwable) {
-            runCatching { socket.close() }
+            conn.close()
             throw t
         }
     }
@@ -667,25 +732,31 @@ class WirelessAdbClient(
             connect(InetSocketAddress(host, port), timeoutMs)
         }
 
-    private fun openTlsSocket(
+    internal fun openTlsSocket(
         host: String,
         port: Int,
         privateKey: PrivateKey,
         cert: X509Certificate,
         timeoutMs: Int
     ): SSLSocket {
-        val km = object : X509ExtendedKeyManager() {
-            override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String> =
-                arrayOf("adb")
-            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, socket: Socket?): String =
-                "adb"
-            override fun getServerAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String>? = null
-            override fun chooseServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, socket: Socket?): String? = null
-            override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
-                if (alias == "adb") arrayOf(cert) else null
-            override fun getPrivateKey(alias: String?): PrivateKey? =
-                if (alias == "adb") privateKey else null
+        val tcp = openPlainTcpSocket(host, port, timeoutMs)
+        return try {
+            upgradeSocketToTls(tcp, host, port, privateKey, cert, timeoutMs)
+        } catch (t: Throwable) {
+            runCatching { tcp.close() }
+            throw t
         }
+    }
+
+    internal fun upgradeSocketToTls(
+        tcp: Socket,
+        host: String,
+        port: Int,
+        privateKey: PrivateKey,
+        cert: X509Certificate,
+        timeoutMs: Int
+    ): SSLSocket {
+        val km = createAdbKeyManager(privateKey, cert)
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
@@ -694,13 +765,42 @@ class WirelessAdbClient(
         val sslCtx = SSLContext.getInstance("TLSv1.3")
         sslCtx.init(arrayOf<KeyManager>(km), arrayOf<TrustManager>(tm), null)
 
-        val tcp = Socket()
-        tcp.soTimeout = timeoutMs
-        tcp.connect(InetSocketAddress(host, port), timeoutMs)
         val ssl = sslCtx.socketFactory.createSocket(tcp, host, port, true) as SSLSocket
+        ssl.soTimeout = timeoutMs
         ssl.enabledProtocols = arrayOf("TLSv1.3")
         ssl.startHandshake()
         return ssl
+    }
+
+    internal fun createAdbKeyManager(
+        privateKey: PrivateKey,
+        cert: X509Certificate
+    ): X509ExtendedKeyManager = object : X509ExtendedKeyManager() {
+        override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String> =
+            arrayOf("adb")
+
+        override fun chooseClientAlias(
+            keyType: Array<out String>?,
+            issuers: Array<out java.security.Principal>?,
+            socket: Socket?
+        ): String = "adb"
+
+        // Critical on Android 10+: ConscryptEngineSocket delegates TLS handshakes to ConscryptEngine,
+        // which calls chooseEngineClientAlias() whenever the KeyManager extends X509ExtendedKeyManager.
+        // Without overriding this, X509ExtendedKeyManager returns null and adbd drops mTLS immediately.
+        override fun chooseEngineClientAlias(
+            keyType: Array<out String>?,
+            issuers: Array<out java.security.Principal>?,
+            engine: SSLEngine?
+        ): String = "adb"
+
+        override fun getServerAliases(keyType: String?, issuers: Array<out java.security.Principal>?): Array<String>? = null
+        override fun chooseServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, socket: Socket?): String? = null
+        override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, engine: SSLEngine?): String? = null
+        override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
+            if (alias == "adb") arrayOf(cert) else null
+        override fun getPrivateKey(alias: String?): PrivateKey? =
+            if (alias == "adb") privateKey else null
     }
 
     data class AdbPacket(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
@@ -710,13 +810,33 @@ class WirelessAdbClient(
         const val SERVICE_CONNECT = "_adb-tls-connect._tcp."
         const val SERVICE_PAIRING = "_adb-tls-pairing._tcp."
 
+        fun parseEndpointString(raw: String?): Pair<String, Int>? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.startsWith("[")) {
+                val close = trimmed.indexOf("]:")
+                if (close <= 1) return null
+                val host = trimmed.substring(1, close).trim()
+                val port = trimmed.substring(close + 2).trim().toIntOrNull() ?: return null
+                return if (host.isNotEmpty() && port in 1..65535) host to port else null
+            }
+            val firstColon = trimmed.indexOf(':')
+            val lastColon = trimmed.lastIndexOf(':')
+            if (firstColon <= 0 || firstColon != lastColon) return null
+            val host = trimmed.substring(0, lastColon).trim()
+            val port = trimmed.substring(lastColon + 1).trim().toIntOrNull() ?: return null
+            return if (host.isNotEmpty() && port in 1..65535) host to port else null
+        }
+
         const val CMD_CNXN = 0x4e584e43
         const val CMD_AUTH = 0x48545541
+        const val CMD_STLS = 0x534c5453
         const val CMD_OPEN = 0x4e45504f
         const val CMD_OKAY = 0x59414b4f
         const val CMD_CLSE = 0x45534c43
         const val CMD_WRTE = 0x45545257
 
+        const val STLS_VERSION = 0x01000000
         const val ADB_AUTH_TOKEN = 1
         const val ADB_AUTH_SIGNATURE = 2
         const val ADB_AUTH_RSAPUBLICKEY = 3

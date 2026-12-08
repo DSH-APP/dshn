@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0-rc.4 (2026-12-08, feat/rust-perf-engine · DSH 0.2.2-rc.5)
+
+### Fixed — Android 11–17 Wireless ADB (`_adb-tls-connect._tcp.`) Handshake & Auto-Rediscovery
+- **ADB `CMD_STLS` STARTTLS Upgrade (`WirelessAdbClient`)**:
+  - Fixed Android 11–17 Wireless Debugging connect-port connections failing immediately with `connection closed` / `adbd: host-N: connection terminated: read failed`.
+  - `_adb-tls-connect._tcp.` expects a plaintext `CMD_CNXN` followed by a `CMD_STLS` (`0x534c5453`, `arg0=0x01000000`) bidirectional STARTTLS upgrade before starting TLS 1.3 (unlike `_adb-tls-pairing._tcp.`, which uses direct TLS 1.3 from byte 0). `WirelessAdbClient.openAdbConnection()` now implements the official AOSP `CMD_CNXN` → `CMD_STLS` → in-place TLS 1.3 upgrade → encrypted `CMD_CNXN` flow for `probeConnect()`, `executeAllowed()`, and `openVirtualDisplayAgentSession()`, while preserving direct TLS 1.3 for `pair()` and plain-TCP `CMD_AUTH` for `adb tcpip 5555`.
+- **Android Conscrypt mTLS Client Certificate Selection (`WirelessAdbClient.createAdbKeyManager`)**:
+  - Overrode `X509ExtendedKeyManager.chooseEngineClientAlias()` alongside `chooseClientAlias()`. On Android 10–17, Conscrypt's `ConscryptEngineSocket` delegates TLS 1.3 handshakes to `ConscryptEngine`, which invokes `chooseEngineClientAlias()` (defaulting to `null`) so DSHN previously sent no client certificate to `adbd`.
+- **Ephemeral Wireless Port Auto-Rediscovery & Safe MCP Error Handling (`DeviceBridgeMcpServer`, `VirtualDisplayController`)**:
+  - Added one-shot NSD `_adb-tls-connect._tcp.` rediscovery (`discoverConnectEndpointOnce()`) and automatic single retry when Android Wireless Debugging rotates to a new ephemeral port, plus bracketed IPv6 endpoint parsing (`parseEndpointString()`).
+  - Wrapped `device_adb_exec` execution in `runCatching` with structured `[UNAVAILABLE]` tool responses and audit logging instead of uncaught JSON-RPC `-32603` errors.
+- **Verified Live on `vivo V2618A` (Android 17 / API 37)**:
+  - `probeConnect` succeeded over TLS 1.3 (`transport=TLS, exit=0, model=V2618A`, `adbd`: `[server]: Handshake succeeded` in ~12 ms), and end-to-end agent `device_adb_exec` calls (`settings`, `dumpsys battery`, `pm list packages -3`, `wm size`, `input tap`, `screencap -p`, `getprop`) executed cleanly. Added JVM regression tests covering `CMD_STLS` + mTLS 1.3 + `shell,v2` and `chooseEngineClientAlias()`.
+
 ## 0.4.0-rc.3 (2026-12-07, feat/rust-perf-engine · DSH 0.2.2-rc.5)
 
 ### Added — Context Inspector `tok/s` Speed Telemetry & Stitch Secondary UI Redesign

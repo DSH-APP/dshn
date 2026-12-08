@@ -605,10 +605,14 @@ class DeviceBridgeMcpServer(
                         }
                     }
                     is AdbArgvPolicy.PolicyDecision.Allowed -> {
-                        val endpoint = resolveAdbEndpoint(
-                            args["host"]?.jsonPrimitive?.contentOrNull,
-                            args["port"]?.jsonPrimitive?.intOrNull
-                        ) ?: return textResult("[UNAVAILABLE] No Wireless ADB connect endpoint configured or discovered.")
+                        val argHost = args["host"]?.jsonPrimitive?.contentOrNull?.trim()?.ifEmpty { null }
+                        val argPort = args["port"]?.jsonPrimitive?.intOrNull?.takeIf { it in 1..65535 }
+                        val explicitEndpoint = argHost != null && argPort != null
+                        val endpoint = resolveOrDiscoverAdbEndpoint(argHost, argPort)
+                            ?: return textResult(
+                                "[UNAVAILABLE] No Wireless ADB connect endpoint configured or discovered. Open Wireless debugging and pair/connect in DSHN Device Bridge settings.",
+                                isError = true
+                            )
 
                         val summary = "ADB: ${rawArgv.joinToString(" ")}"
                         val confirm = confirmIfRequired(
@@ -620,26 +624,59 @@ class DeviceBridgeMcpServer(
                         if (!confirm.allowed) {
                             return deniedResult(tool, summary)
                         }
-                        val exec = adbClient.executeAllowed(
-                            host = endpoint.first,
-                            port = endpoint.second,
-                            allowed = policy,
-                            transportMode = settings.adbTransportMode
-                        )
-                        auditLogger.log(
-                            "adb",
-                            tool,
-                            confirm.auditDecision,
-                            summary,
-                            "exit=${exec.exitCode} outLen=${exec.stdout.length}"
-                        )
-                        textResult(
-                            buildJsonObject {
-                                put("exitCode", exec.exitCode)
-                                put("stdout", exec.stdout)
-                                put("stderr", exec.stderr)
-                            }.toString(),
-                            isError = exec.exitCode != 0
+                        val execResult = runCatching {
+                            adbClient.executeAllowed(
+                                host = endpoint.first,
+                                port = endpoint.second,
+                                allowed = policy,
+                                transportMode = settings.adbTransportMode
+                            )
+                        }.recoverCatching { firstErr ->
+                            // Wireless Debugging rotates its ephemeral TLS port whenever toggled or Wi-Fi reconnects.
+                            // If caller did not pin an explicit host:port and we are not on plain-TCP 5555,
+                            // run a quick NSD rediscovery and retry once on the fresh port.
+                            if (explicitEndpoint || endpoint.second == 5555 || settings.adbTransportMode == dev.dshn.app.data.AdbTransportMode.PLAIN_TCP) {
+                                throw firstErr
+                            }
+                            val fresh = adbClient.discoverConnectEndpointOnce(preferredHost = endpoint.first, timeoutMs = 3_500L)
+                            if (fresh == null || (fresh.host == endpoint.first && fresh.port == endpoint.second)) {
+                                throw firstErr
+                            }
+                            val freshEp = "${fresh.host}:${fresh.port}"
+                            settingsStore.update { it.copy(lastAdbEndpoint = freshEp) }
+                            adbClient.executeAllowed(
+                                host = fresh.host,
+                                port = fresh.port,
+                                allowed = policy,
+                                transportMode = settings.adbTransportMode
+                            )
+                        }
+                        execResult.fold(
+                            onSuccess = { exec ->
+                                auditLogger.log(
+                                    "adb",
+                                    tool,
+                                    confirm.auditDecision,
+                                    summary,
+                                    "exit=${exec.exitCode} outLen=${exec.stdout.length}"
+                                )
+                                textResult(
+                                    buildJsonObject {
+                                        put("exitCode", exec.exitCode)
+                                        put("stdout", exec.stdout)
+                                        put("stderr", exec.stderr)
+                                    }.toString(),
+                                    isError = exec.exitCode != 0
+                                )
+                            },
+                            onFailure = { err ->
+                                val msg = err.message ?: err.javaClass.simpleName
+                                auditLogger.log("adb", tool, "error", summary, "endpoint=${endpoint.first}:${endpoint.second} err=$msg")
+                                textResult(
+                                    "[UNAVAILABLE] ADB command failed (${endpoint.first}:${endpoint.second}): $msg",
+                                    isError = true
+                                )
+                            }
                         )
                     }
                 }
@@ -744,20 +781,23 @@ class DeviceBridgeMcpServer(
         }
     }
 
-    private fun resolveAdbEndpoint(argHost: String?, argPort: Int?): Pair<String, Int>? {
-        if (!argHost.isNullOrBlank() && argPort != null && argPort > 0) {
+    private suspend fun resolveOrDiscoverAdbEndpoint(argHost: String?, argPort: Int?): Pair<String, Int>? {
+        if (!argHost.isNullOrBlank() && argPort != null && argPort in 1..65535) {
             return argHost to argPort
         }
-        val saved = settingsStore.current().lastAdbEndpoint
-        if (!saved.isNullOrBlank() && saved.contains(':')) {
-            val parts = saved.split(':')
-            val p = parts.getOrNull(1)?.toIntOrNull()
-            if (p != null && p > 0) return parts[0] to p
-        }
-        val discovered = adbClient.endpoints.value.firstOrNull {
+        val saved = WirelessAdbClient.parseEndpointString(settingsStore.current().lastAdbEndpoint)
+        val discovered = adbClient.endpoints.value.lastOrNull {
             it.serviceType == WirelessAdbClient.SERVICE_CONNECT
-        } ?: return null
-        return discovered.host to discovered.port
+        }
+        // If NSD already discovered an active TLS connect endpoint and saved is missing or not plain-TCP 5555,
+        // prefer the live discovered endpoint so port rotations heal automatically.
+        if (discovered != null && (saved == null || (saved.second != 5555 && settingsStore.current().adbTransportMode != dev.dshn.app.data.AdbTransportMode.PLAIN_TCP))) {
+            return discovered.host to discovered.port
+        }
+        if (saved != null) return saved
+        val fresh = adbClient.discoverConnectEndpointOnce(timeoutMs = 3_500L) ?: return null
+        settingsStore.update { it.copy(lastAdbEndpoint = "${fresh.host}:${fresh.port}") }
+        return fresh.host to fresh.port
     }
 
     private suspend fun confirmIfRequired(

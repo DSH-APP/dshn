@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 > **把完整的 DeepSeek Harness（DSH）编码与对话智能体装进原生安卓应用。**  
-> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.3`**（`dev.dshn.app` · 内置 **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**）
+> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.4`**（`dev.dshn.app` · 内置 **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**）
 
 DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.2.2-rc.5`，开箱即用，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
 
@@ -124,7 +124,7 @@ DSHN 维护 **RC 稳定线（本分支）** 与 **Alpha 预览线** 两条独立
 |---|---|---|
 | **Git 分支** | `feat/rust-perf-engine` | `preview/dsh-0.2.3-alpha.3` |
 | **应用名称 / 包名** | `DSHN` · `dev.dshn.app` | `DSHN Alpha` · `dev.dshn.app.alpha` |
-| **版本号 / `versionCode`** | **`0.4.0-rc.3`** / `40003`（`0.4.x`） | **`0.5.0-alpha.2`** / `50002`（`0.5.x`） |
+| **版本号 / `versionCode`** | **`0.4.0-rc.4`** / `40004`（`0.4.x`） | **`0.5.0-alpha.2`** / `50002`（`0.5.x`） |
 | **内置 DSH 版本** | **`0.2.2-rc.5`** | **`0.2.3-alpha.3`** |
 | **内置工具链** | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` |
 | **OAuth 回调 / 图标** | `dshn://deepseek-account` · 蓝色图标 | `dshn-alpha://deepseek-account` · 紫色渐变图标 |

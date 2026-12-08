@@ -388,12 +388,30 @@ class VirtualDisplayController(
         // 2. Fallback to Wireless ADB when ADB Bridge is enabled & endpoint configured/discovered
         //    (or auto-probe local `adb tcpip 5555` loopback `127.0.0.1:5555`).
         if (settings.allowAdbBridge) {
-            val ep = resolveAdbEndpoint(settings.lastAdbEndpoint)
+            val initialEp = resolveAdbEndpoint(settings.lastAdbEndpoint)
+                ?: adbClient.discoverConnectEndpointOnce(timeoutMs = 3_500L)?.let { it.host to it.port }
                 ?: ("127.0.0.1" to 5555)
+            var activeEp = initialEp
             val session = runCatching {
                 adbClient.openVirtualDisplayAgentSession(
-                    host = ep.first,
-                    port = ep.second,
+                    host = initialEp.first,
+                    port = initialEp.second,
+                    apkPath = apkPath,
+                    nativeLibDir = nativeLibDir,
+                    transportMode = settings.adbTransportMode
+                )
+            }.recoverCatching { firstErr ->
+                if (initialEp.second == 5555 || settings.adbTransportMode == dev.dshn.app.data.AdbTransportMode.PLAIN_TCP) {
+                    throw firstErr
+                }
+                val fresh = adbClient.discoverConnectEndpointOnce(preferredHost = initialEp.first, timeoutMs = 3_500L)
+                if (fresh == null || (fresh.host == initialEp.first && fresh.port == initialEp.second)) {
+                    throw firstErr
+                }
+                activeEp = fresh.host to fresh.port
+                adbClient.openVirtualDisplayAgentSession(
+                    host = fresh.host,
+                    port = fresh.port,
                     apkPath = apkPath,
                     nativeLibDir = nativeLibDir,
                     transportMode = settings.adbTransportMode
@@ -401,11 +419,12 @@ class VirtualDisplayController(
             }.getOrElse { err ->
                 val detail = err.message ?: err.javaClass.simpleName
                 error(
-                    "无法经无线 ADB（${ep.first}:${ep.second}）启动虚拟屏：$detail。请先在下方「无线 ADB」连接本机（或在电脑执行一次 adb tcpip 5555 后再试），或授权 Root。"
+                    "无法经无线 ADB（${activeEp.first}:${activeEp.second}）启动虚拟屏：$detail。请先在下方「无线 ADB」连接本机（或在电脑执行一次 adb tcpip 5555 后再试），或授权 Root。"
                 )
             }
-            if (settings.lastAdbEndpoint.isNullOrBlank()) {
-                settingsStore.update { it.copy(lastAdbEndpoint = "${ep.first}:${ep.second}") }
+            val epString = "${activeEp.first}:${activeEp.second}"
+            if (settings.lastAdbEndpoint != epString) {
+                settingsStore.update { it.copy(lastAdbEndpoint = epString) }
             }
             return AdbTransport(session)
         }
