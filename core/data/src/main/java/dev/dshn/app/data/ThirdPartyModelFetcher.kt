@@ -22,20 +22,24 @@ import java.net.URL
 import javax.net.ssl.SSLException
 
 /**
- * Returns true when [host] refers to the device's local loopback interface
- * (`localhost`, `*.localhost`, `127.x.x.x`, `::1`, `0:0:0:0:0:0:0:1`).
+ * The only hosts DSHN treats as "this device". The same three names are allowed for cleartext in
+ * `app/src/main/res/xml/network_security_config.xml` and appended to `NO_PROXY` inside the container
+ * ([mergeLoopbackNoProxy]), so a base URL the app accepts as local is also reachable over plain HTTP
+ * and never sent through the user's proxy. `LoopbackThirdPartyTest` keeps the three places in sync.
  */
+val LOOPBACK_HOSTS: List<String> = listOf("localhost", "127.0.0.1", "::1")
+
+/** Returns true when [host] is one of [LOOPBACK_HOSTS] (IPv6 may be bracketed, case is ignored). */
 fun isLoopbackHost(host: String?): Boolean {
     val clean = host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return false
-    if (clean.isEmpty()) return false
-    if (clean == "localhost" || clean.endsWith(".localhost")) return true
-    if (clean == "::1" || clean == "0:0:0:0:0:0:0:1") return true
-    val parts = clean.split('.')
-    if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
-        return parts[0] == "127"
-    }
-    return false
+    return clean in LOOPBACK_HOSTS
 }
+
+/** Appends [LOOPBACK_HOSTS] to an inherited `NO_PROXY` value, keeping the user's entries first. */
+fun mergeLoopbackNoProxy(existing: String?): String =
+    (existing.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() } + LOOPBACK_HOSTS)
+        .distinct()
+        .joinToString(",")
 
 /** Returns true when [baseUrl] points to a local loopback host. */
 fun isLoopbackBaseUrl(baseUrl: String): Boolean {
