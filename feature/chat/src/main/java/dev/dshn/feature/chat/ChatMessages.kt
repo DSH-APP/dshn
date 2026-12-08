@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -495,11 +496,12 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
         val targetPx = with(LocalDensity.current) { 136.dp.roundToPx() }
         for (img in images) {
             key(img.id) {
-                // Decoded off the main thread at display size; a neutral tile holds the space meanwhile.
-                val bmp = rememberAttachmentThumbnail(img, targetPx)
-                if (bmp != null) {
+                // Decoded off the main thread at display size; a neutral tile holds the space meanwhile
+                // and marks a history picture DSH could no longer read.
+                val thumb = rememberAttachmentThumbnailState(img, targetPx)
+                if (thumb is ThumbnailState.Ready) {
                     Image(
-                        bitmap = bmp,
+                        bitmap = thumb.bitmap,
                         contentDescription = img.displayName.ifBlank { "Image" },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -511,8 +513,18 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
                         modifier = Modifier
                             .size(136.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (thumb is ThumbnailState.Failed) {
+                            Icon(
+                                Icons.Rounded.BrokenImage,
+                                contentDescription = tr("图片无法加载", "Image unavailable"),
+                                modifier = Modifier.size(28.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }

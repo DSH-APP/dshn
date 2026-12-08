@@ -106,6 +106,10 @@ class RuntimeService : Service(), RuntimeEventSink {
             supervisor.readSurfaceFromBridge(sessionId.orEmpty())
         }
 
+        override fun readAttachmentImageFromBridge(refJson: String?): String = runBinderRpc {
+            supervisor.readAttachmentImageFromBridge(refJson.orEmpty())
+        }
+
         override fun deleteSessionFromBridge(sessionId: String?): String = runBinderRpc {
             supervisor.deleteSessionFromBridge(sessionId.orEmpty())
         }

@@ -8,7 +8,12 @@ data class UiImageAttachment(
     val id: String,
     val mimeType: String,
     val base64Data: String,
-    val displayName: String = ""
+    val displayName: String = "",
+    /**
+     * DSH attachment reference (JSON object text) for a picture restored from session history. Such images
+     * keep [base64Data] empty; the bytes are read on demand through the session bridge.
+     */
+    val attachmentRef: String? = null
 )
 
 data class UiToolCall(

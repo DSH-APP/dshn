@@ -1,6 +1,6 @@
 /**
  * Insert-only Cordis plugin injected via `dsh --profile acp --patch /opt/dshn/dshn-bridge.patch.yml`.
- * Exposes read-only session listing / surface projection, live context inspection
+ * Exposes read-only session listing / surface projection, stored history images, live context inspection
  * (system prompt, tools, skills, token breakdown & cache hit rate), slash commands,
  * DSH plugin bundle management, and human-in-the-loop ask_user_question responses
  * over a bind-mounted Unix domain socket.
@@ -46,6 +46,23 @@ function sendLine(socket, payload) {
   if (!socket.destroyed && socket.writable) {
     socket.write(`${JSON.stringify(payload)}\n`);
   }
+}
+
+const IMAGE_REF_ID = /^sha256:[a-f0-9]{64}$/;
+const IMAGE_REF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+// DSH normalizes stored pictures to <= 4 MiB; refuse references that claim far more than that.
+const MAX_HISTORY_IMAGE_BYTES = 16 * 1024 * 1024;
+
+/** Minimal durable image reference accepted by AttachmentStore.readImage(), or null when malformed. */
+function normalizeImageRef(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { attachmentId, mediaType, bytes, width, height } = raw;
+  if (typeof attachmentId !== "string" || !IMAGE_REF_ID.test(attachmentId)) return null;
+  if (typeof mediaType !== "string" || !IMAGE_REF_TYPES.has(mediaType)) return null;
+  for (const n of [bytes, width, height]) {
+    if (!Number.isSafeInteger(n) || n <= 0) return null;
+  }
+  return { attachmentId, mediaType, bytes, width, height };
 }
 
 function truncateText(text, maxChars) {
@@ -634,6 +651,31 @@ export function apply(ctx) {
               readOnly: true,
               corrupt: true,
               code: err?.code ?? "SESSION_READ_ERROR",
+              message: err?.message ?? String(err),
+            });
+          }
+        }
+
+        case "attachments.image": {
+          // Read-only: history keeps only the durable reference, so the app fetches the stored picture
+          // to show it again. readImage() re-verifies the sha256 and the declared type/size/dimensions.
+          const store = ctx.get("attachments");
+          if (!store || typeof store.readImage !== "function") {
+            return fail("UNAVAILABLE", "attachments service is not loaded");
+          }
+          const ref = normalizeImageRef(params.ref);
+          if (!ref) return fail("INVALID_ATTACHMENT_REF", "attachment reference is invalid");
+          if (ref.bytes > MAX_HISTORY_IMAGE_BYTES) {
+            return reply({ ok: false, code: "ATTACHMENT_TOO_LARGE", message: `attachment is ${ref.bytes} bytes` });
+          }
+          try {
+            const { data } = await store.readImage(ref);
+            const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+            return reply({ ok: true, mediaType: ref.mediaType, bytes: buf.byteLength, base64: buf.toString("base64") });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: err?.code ?? "ATTACHMENT_READ_FAILED",
               message: err?.message ?? String(err),
             });
           }

@@ -22,6 +22,18 @@ sealed interface HistoryBlock {
     ) : HistoryBlock
 }
 
+/**
+ * One picture in a history turn. DSH keeps only the durable attachment reference in the session file;
+ * [refJson] is that reference (validated by [AttachmentImageRefs.normalize]) and the bytes are loaded on
+ * demand through the session bridge.
+ */
+data class HistoryImage(
+    val attachmentId: String,
+    val mediaType: String,
+    val refJson: String,
+    val name: String = ""
+)
+
 data class HistoryTurn(
     val id: String,
     val role: String, // "user", "assistant", "system"
@@ -29,7 +41,8 @@ data class HistoryTurn(
     val text: String = "",
     val thinking: String = "",
     val tools: List<HistoryBlock.ToolUse> = emptyList(),
-    val interruptedUnknown: Boolean = false
+    val interruptedUnknown: Boolean = false,
+    val images: List<HistoryImage> = emptyList()
 )
 
 /**
@@ -68,34 +81,38 @@ object SurfaceHistoryFold {
                     if (sourceKind != null && sourceKind != "user" && sourceKind != "retry") {
                         continue
                     }
-                    val contentText = extractContentText(data["content"])
-                    if (contentText.isNotEmpty()) {
-                        val handoff = FastChatHandoff.unpack(contentText, expectedSessionId = sessionId)
-                        if (handoff != null) {
-                            handoff.priorTurns.forEachIndexed { idx, prior ->
-                                turns += HistoryTurn(
-                                    id = uniqueTurnId("hist-fast-${prior.role}-$seq-$idx"),
-                                    role = prior.role,
-                                    seq = seq,
-                                    text = prior.text
-                                )
-                            }
-                            if (handoff.latestUserMessage.isNotEmpty()) {
-                                turns += HistoryTurn(
-                                    id = uniqueTurnId("hist-user-$seq"),
-                                    role = "user",
-                                    seq = seq,
-                                    text = handoff.latestUserMessage
-                                )
-                            }
-                        } else {
+                    val (contentText, images) = splitUserContent(data["content"])
+                    val handoff = if (contentText.isNotEmpty()) {
+                        FastChatHandoff.unpack(contentText, expectedSessionId = sessionId)
+                    } else {
+                        null
+                    }
+                    if (handoff != null) {
+                        handoff.priorTurns.forEachIndexed { idx, prior ->
+                            turns += HistoryTurn(
+                                id = uniqueTurnId("hist-fast-${prior.role}-$seq-$idx"),
+                                role = prior.role,
+                                seq = seq,
+                                text = prior.text
+                            )
+                        }
+                        if (handoff.latestUserMessage.isNotEmpty() || images.isNotEmpty()) {
                             turns += HistoryTurn(
                                 id = uniqueTurnId("hist-user-$seq"),
                                 role = "user",
                                 seq = seq,
-                                text = contentText
+                                text = handoff.latestUserMessage,
+                                images = images
                             )
                         }
+                    } else if (contentText.isNotEmpty() || images.isNotEmpty()) {
+                        turns += HistoryTurn(
+                            id = uniqueTurnId("hist-user-$seq"),
+                            role = "user",
+                            seq = seq,
+                            text = contentText,
+                            images = images
+                        )
                     }
                 }
 
@@ -106,6 +123,7 @@ object SurfaceHistoryFold {
                         val textBuf = StringBuilder()
                         val thinkBuf = StringBuilder()
                         val tools = mutableListOf<HistoryBlock.ToolUse>()
+                        val images = mutableListOf<HistoryImage>()
                         for (blockElem in content) {
                             val block = runCatching { blockElem.jsonObject }.getOrNull() ?: continue
                             when (block["type"]?.jsonPrimitive?.contentOrNull) {
@@ -119,12 +137,13 @@ object SurfaceHistoryFold {
                                     if (t.isNotEmpty()) textBuf.append(t)
                                 }
                                 "image" -> {
-                                    val mime = runCatching { block["attachment"]?.jsonObject }
-                                        .getOrNull()?.get("mediaType")?.jsonPrimitive?.contentOrNull
-                                        ?: block["mimeType"]?.jsonPrimitive?.contentOrNull
-                                        ?: "image"
-                                    if (textBuf.isNotEmpty()) textBuf.append("\n")
-                                    textBuf.append("[Image: $mime]")
+                                    val image = historyImage(block)
+                                    if (image != null) {
+                                        images += image
+                                    } else {
+                                        if (textBuf.isNotEmpty()) textBuf.append("\n")
+                                        textBuf.append(imagePlaceholder(block))
+                                    }
                                 }
                                 "tool-call", "tool_call" -> {
                                     val callId = block["id"]?.jsonPrimitive?.contentOrNull
@@ -152,7 +171,8 @@ object SurfaceHistoryFold {
                             seq = seq,
                             text = textBuf.toString(),
                             thinking = thinkBuf.toString(),
-                            tools = tools
+                            tools = tools,
+                            images = images
                         )
                         tools.forEachIndexed { idx, tool ->
                             toolIndex[tool.id] = turnIdx to idx
@@ -245,36 +265,81 @@ object SurfaceHistoryFold {
         if (elem == null) return ""
         return when (elem) {
             is JsonPrimitive -> elem.contentOrNull.orEmpty()
-            is JsonArray -> elem.joinToString("\n") { item ->
-                when (item) {
-                    is JsonPrimitive -> item.contentOrNull.orEmpty()
-                    is JsonObject -> {
-                        if (item["type"]?.jsonPrimitive?.contentOrNull == "image") {
-                            val mime = runCatching { item["attachment"]?.jsonObject }
-                                .getOrNull()?.get("mediaType")?.jsonPrimitive?.contentOrNull
-                                ?: item["mimeType"]?.jsonPrimitive?.contentOrNull
-                                ?: "image"
-                            "[Image: $mime]"
-                        } else {
-                            item["text"]?.jsonPrimitive?.contentOrNull
-                                ?: item["content"]?.let { extractContentText(it) }
-                                ?: item.toString()
-                        }
-                    }
-                    else -> item.toString()
-                }
-            }
-            is JsonObject -> {
-                if (elem["type"]?.jsonPrimitive?.contentOrNull == "image") {
-                    val mime = runCatching { elem["attachment"]?.jsonObject }
-                        .getOrNull()?.get("mediaType")?.jsonPrimitive?.contentOrNull
-                        ?: elem["mimeType"]?.jsonPrimitive?.contentOrNull
-                        ?: "image"
-                    "[Image: $mime]"
-                } else {
-                    elem["text"]?.jsonPrimitive?.contentOrNull ?: elem.toString()
-                }
+            is JsonArray -> elem.joinToString("\n") { itemText(it) }
+            is JsonObject -> when (elem.str("type")) {
+                "image" -> imagePlaceholder(elem)
+                "file" -> filePlaceholder(elem)
+                else -> elem.str("text") ?: elem.toString()
             }
         }
     }
+
+    /**
+     * Splits a `user/message` content payload into its text (blocks joined by newlines, as before) and the
+     * pictures that carry a valid DSH attachment reference. Images without a usable reference stay in the
+     * text as an `[Image: mime]` placeholder.
+     */
+    fun splitUserContent(elem: JsonElement?): Pair<String, List<HistoryImage>> {
+        val images = mutableListOf<HistoryImage>()
+        val text = when (elem) {
+            is JsonArray -> {
+                val parts = mutableListOf<String>()
+                for (item in elem) {
+                    val image = (item as? JsonObject)?.takeIf { it.str("type") == "image" }?.let(::historyImage)
+                    if (image != null) images += image else parts += itemText(item)
+                }
+                parts.joinToString("\n")
+            }
+            is JsonObject -> {
+                val image = elem.takeIf { it.str("type") == "image" }?.let(::historyImage)
+                if (image != null) {
+                    images += image
+                    ""
+                } else {
+                    extractContentText(elem)
+                }
+            }
+            else -> extractContentText(elem)
+        }
+        return text to images
+    }
+
+    /** Image block with a valid durable reference -> [HistoryImage]; anything else -> null. */
+    fun historyImage(block: JsonObject): HistoryImage? {
+        val ref = AttachmentImageRefs.normalize(block["attachment"] as? JsonObject) ?: return null
+        return HistoryImage(
+            attachmentId = ref.str("attachmentId").orEmpty(),
+            mediaType = ref.str("mediaType").orEmpty(),
+            refJson = ref.toString(),
+            name = ref.str("name").orEmpty()
+        )
+    }
+
+    private fun itemText(item: JsonElement): String = when (item) {
+        is JsonPrimitive -> item.contentOrNull.orEmpty()
+        is JsonObject -> blockText(item)
+        else -> item.toString()
+    }
+
+    private fun blockText(item: JsonObject): String = when (item.str("type")) {
+        "image" -> imagePlaceholder(item)
+        "file" -> filePlaceholder(item)
+        else -> item.str("text")
+            ?: item["content"]?.let { extractContentText(it) }
+            ?: item.toString()
+    }
+
+    private fun imagePlaceholder(block: JsonObject): String {
+        val mime = (block["attachment"] as? JsonObject)?.str("mediaType")
+            ?: block.str("mimeType")
+            ?: "image"
+        return "[Image: $mime]"
+    }
+
+    private fun filePlaceholder(block: JsonObject): String {
+        val name = (block["attachment"] as? JsonObject)?.str("name") ?: block.str("name") ?: "file"
+        return "[File: $name]"
+    }
+
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }

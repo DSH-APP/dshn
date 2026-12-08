@@ -36,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -393,27 +394,29 @@ fun ChatScreen(
                             }
                         )
                     } else {
-                        MessageList(
-                            sessionId = sessionId,
-                            messages = messages,
-                            streaming = streaming,
-                            canChat = canChat,
-                            speakingMessageId = voiceState.speakingMessageId,
-                            speakingLoading = voiceState.speakingLoading,
-                            scrollToBottomNonce = scrollToBottomNonce,
-                            onCopy = { vm.copyToClipboard("message", it) },
-                            onRegenerate = { vm.retryLastPrompt() },
-                            onEdit = { text ->
-                                if (input.isNotBlank() && input != text) {
-                                    pendingEditDraft = text
-                                } else {
-                                    input = text
+                        CompositionLocalProvider(LocalHistoryImageLoader provides vm.historyImageLoader) {
+                            MessageList(
+                                sessionId = sessionId,
+                                messages = messages,
+                                streaming = streaming,
+                                canChat = canChat,
+                                speakingMessageId = voiceState.speakingMessageId,
+                                speakingLoading = voiceState.speakingLoading,
+                                scrollToBottomNonce = scrollToBottomNonce,
+                                onCopy = { vm.copyToClipboard("message", it) },
+                                onRegenerate = { vm.retryLastPrompt() },
+                                onEdit = { text ->
+                                    if (input.isNotBlank() && input != text) {
+                                        pendingEditDraft = text
+                                    } else {
+                                        input = text
+                                    }
+                                },
+                                onToggleReadAloud = { msgId, text ->
+                                    vm.toggleReadAloud(msgId, text, isZh)
                                 }
-                            },
-                            onToggleReadAloud = { msgId, text ->
-                                vm.toggleReadAloud(msgId, text, isZh)
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 

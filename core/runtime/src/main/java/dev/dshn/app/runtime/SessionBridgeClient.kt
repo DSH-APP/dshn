@@ -245,6 +245,9 @@ class SessionBridgeClient(
     suspend fun readSurfaceJson(sessionId: String): JsonObject =
         call("sessions.surface", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 30_000)
 
+    suspend fun readAttachmentImageJson(ref: JsonObject): JsonObject =
+        call("attachments.image", buildJsonObject { put("ref", ref) }, timeoutMs = 30_000)
+
     suspend fun deleteSession(sessionId: String): JsonObject =
         call("sessions.delete", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 15_000)
 

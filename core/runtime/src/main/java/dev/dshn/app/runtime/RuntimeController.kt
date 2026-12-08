@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import dev.dshn.app.acp.AttachmentImageRefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -200,6 +201,12 @@ class RuntimeController(
         val encoded = requireService().readSessionSurfaceFromBridge(sessionId)
         val raw = LargePayloadXfer.decode(encoded)
         json.parseToJsonElement(raw).jsonObject
+    }
+
+    /** Bytes of one stored history picture, or null when DSH reports it missing/corrupt. */
+    suspend fun readAttachmentImageFromBridge(refJson: String): ByteArray? = withContext(Dispatchers.IO) {
+        val encoded = requireService().readAttachmentImageFromBridge(refJson)
+        AttachmentImageRefs.decodeImagePayload(LargePayloadXfer.decode(encoded))
     }
 
     suspend fun deleteSessionFromBridge(sessionId: String): JsonObject = withContext(Dispatchers.IO) {

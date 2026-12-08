@@ -351,6 +351,9 @@ class ChatViewModel(
 
     fun retryLastPrompt() = runtimeSessionCoordinator.retryLastPrompt()
 
+    /** Loads pictures restored from session history on demand (they carry only DSH's attachment reference). */
+    val historyImageLoader = HistoryImageLoader { ref -> runtimeSessionCoordinator.loadAttachmentImage(ref) }
+
     fun cancelActivePrompt() = runtimeSessionCoordinator.cancelActivePrompt()
 
     fun setConfigOption(

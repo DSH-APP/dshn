@@ -13,6 +13,7 @@ import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
 import dev.dshn.app.data.resolveIsZhLocale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -1072,6 +1074,15 @@ class RuntimeSessionCoordinator(
                     role = turn.role,
                     text = turn.text,
                     thinking = turn.thinking,
+                    images = turn.images.mapIndexed { imgIdx, img ->
+                        UiImageAttachment(
+                            id = "$uniqueId-img-$imgIdx",
+                            mimeType = img.mediaType,
+                            base64Data = "",
+                            displayName = img.name,
+                            attachmentRef = img.refJson
+                        )
+                    },
                     tools = turn.tools.map { tool ->
                         UiToolCall(
                             toolCallId = tool.id,
@@ -1816,7 +1827,54 @@ class RuntimeSessionCoordinator(
         val lastUserIdx = before.indexOfLast { it.role == "user" }
         // Resend the pictures still shown on the retried bubble. Without them a retry/regenerate of an
         // image prompt sent only "请分析这张图片" and the model answered without ever seeing the image.
-        val images = before.getOrNull(lastUserIdx)?.images.orEmpty().filter { it.base64Data.isNotBlank() }
+        val shown = before.getOrNull(lastUserIdx)?.images.orEmpty()
+        if (shown.any { it.base64Data.isBlank() && it.attachmentRef != null }) {
+            // Pictures restored from history carry only DSH's attachment reference: read their bytes first.
+            val sid = _activeSessionId.value
+            scope.launch {
+                val loaded = shown.map { img ->
+                    if (img.base64Data.isNotBlank()) {
+                        img
+                    } else {
+                        val bytes = img.attachmentRef?.let { loadAttachmentImage(it) }
+                        bytes?.let { img.copy(base64Data = Base64.getEncoder().encodeToString(it)) }
+                    }
+                }
+                if (_activeSessionId.value != sid || _streaming.value || _sessionBusy.value || _messages.value !== before) {
+                    return@launch
+                }
+                val missing = loaded.count { it == null }
+                if (missing > 0) {
+                    banner(
+                        t(
+                            "有 $missing 张历史图片读取失败，已取消重新生成。",
+                            "Could not read $missing picture(s) from history, so regenerate was cancelled."
+                        )
+                    )
+                    return@launch
+                }
+                resendLastPrompt(last, before, lastUserIdx, loaded.filterNotNull())
+            }
+            return
+        }
+        resendLastPrompt(last, before, lastUserIdx, shown.filter { it.base64Data.isNotBlank() })
+    }
+
+    /** Bytes of a picture restored from session history, read through the session bridge; null on failure. */
+    suspend fun loadAttachmentImage(refJson: String): ByteArray? = try {
+        runtimeController.readAttachmentImageFromBridge(refJson)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun resendLastPrompt(
+        last: String,
+        before: List<UiChatMessage>,
+        lastUserIdx: Int,
+        images: List<UiImageAttachment>
+    ) {
         _interruptedTurnBanner.value = null
         if (lastUserIdx >= 0) {
             val head = before.subList(0, lastUserIdx + 1)

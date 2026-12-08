@@ -7,6 +7,7 @@ import android.system.Os
 import android.system.OsConstants
 import dev.dshn.app.acp.AcpClient
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.acp.AttachmentImageRefs
 import dev.dshn.app.acp.AcpException
 import dev.dshn.app.acp.McpServerConfig
 import dev.dshn.app.acp.PermissionOutcome
@@ -716,6 +717,14 @@ class RuntimeSupervisor(
     suspend fun readSurfaceFromBridge(sessionId: String): String {
         val obj = bridgeClient.readSurfaceJson(sessionId)
         return LargePayloadXfer.encode(ipcXferDir, "surface", obj.toString())
+    }
+
+    /** Reads one stored history picture (<= 4 MiB after DSH normalization) as `{ok, mediaType, bytes, base64}`. */
+    suspend fun readAttachmentImageFromBridge(refJson: String): String {
+        val ref = AttachmentImageRefs.parse(refJson)
+            ?: throw IllegalArgumentException("INVALID_ATTACHMENT_REF: attachment reference is invalid")
+        val obj = bridgeClient.readAttachmentImageJson(ref)
+        return LargePayloadXfer.encode(ipcXferDir, "img", obj.toString())
     }
 
     suspend fun listCommandsFromBridge(sessionId: String?): String {
