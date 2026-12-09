@@ -11,6 +11,7 @@
 
 ### Fixed — One loopback host list everywhere (review item R2, same change as RC 0.4.0-rc.5)
 - `isLoopbackHost()` accepted all of 127.0.0.0/8, `*.localhost` and the long IPv6 form, while `network_security_config.xml` (cleartext) and the container `NO_PROXY` only covered `localhost` / `127.0.0.1` / `::1`. All three now use `LOOPBACK_HOSTS` (`localhost`, `127.0.0.1`, `::1`; `localhost` no longer includes subdomains). `LoopbackThirdPartyTest` parses the XML and checks the `NO_PROXY` merge against the same list.
+- Behaviour change: a provider saved with another 127.x address, a `*.localhost` name or `[0:0:0:0:0:0:0:1]` is no longer treated as local — it gets no `dshn-local` placeholder key (so it stays inactive without a real key) and a bare `127.0.1.1:port` is no longer auto-prefixed with `http://`. Use `127.0.0.1`, `localhost` or `[::1]`.
 
 ### Docs & cleanup
 - PROJECT.md: 6-digit Wireless Debugging pairing is implemented since `9927f5d`; V2618A numbers now match the archived raw records; unverifiable "196 packages / 79.5 MB" removed. `rust-perf-and-virtual-display.md` §6.1 corrected the same way as on RC.
