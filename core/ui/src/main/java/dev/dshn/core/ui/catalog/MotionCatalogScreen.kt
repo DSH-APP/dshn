@@ -574,10 +574,12 @@ private fun StatusLightCell() {
     var quickCalm by remember { mutableStateOf(false) }
     val seconds = rememberElapsedSeconds(running = state == DshnLightState.Live, resetKey = state)
     val label = lightLabel(state)
-    val statusText = when (state) {
-        DshnLightState.Live -> "$label ${fmt1(seconds.toDouble())}s"
-        DshnLightState.Failed -> tr("失败 · 退出码 1", "Failed · exit 1")
-        else -> label
+    // Words in the body font and digits alone in the number style (§3): monospace spreads Chinese out.
+    val statusWords = if (state == DshnLightState.Failed) tr("失败 · 退出码", "Failed · exit") else label
+    val statusNumber = when (state) {
+        DshnLightState.Live -> "${fmt1(seconds.toDouble())}s"
+        DshnLightState.Failed -> "1"
+        else -> null
     }
     val lit = state != DshnLightState.Quiet && state != DshnLightState.Thinking
 
@@ -620,11 +622,22 @@ private fun StatusLightCell() {
                     )
                     Spacer(Modifier.width(DshnSpace.X2))
                     Text(
-                        statusText,
-                        style = DshnType.NumberMedium,
+                        statusWords,
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        modifier = Modifier.alignByBaseline()
                     )
+                    if (statusNumber != null) {
+                        Spacer(Modifier.width(DshnSpace.X1))
+                        Text(
+                            statusNumber,
+                            style = DshnType.NumberMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
                 }
                 Text(
                     "$ pnpm install",
@@ -668,7 +681,10 @@ private fun BreathingCell() {
     val wait = DshnLight.colors.wait
     CatalogCell(
         title = tr("呼吸", "Breathing"),
-        spec = tr("2 拍一次，全屏共用一个节拍；减少动效时停在最亮", "One breath per 2 beats, one shared beat; holds at full when reduced")
+        spec = tr(
+            "2 拍一次，全屏共用一个节拍；只让点、描边和底色呼吸，字不跟着变淡；减少动效时停在最亮",
+            "One breath per 2 beats, one shared beat; dots, outlines and tints only, never text; holds at full when reduced"
+        )
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(DshnSpace.X3),
@@ -680,11 +696,14 @@ private fun BreathingCell() {
                     .breathing()
                     .background(wait, DshnShape.Full)
             )
-            Surface(
-                shape = DshnShape.Full,
-                color = semantic.warningContainer,
-                modifier = Modifier.breathing(minAlpha = 0.55f, maxAlpha = 1f)
-            ) {
+            Box(contentAlignment = Alignment.Center) {
+                // Only the tint breathes; the words stay fully readable.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .breathing(minAlpha = 0.45f, maxAlpha = 1f)
+                        .background(semantic.warningContainer, DshnShape.Full)
+                )
                 Text(
                     tr("等你确认", "Waiting for you"),
                     color = semantic.onWarningContainer,
@@ -816,10 +835,17 @@ private fun RiseCell() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            tr("第 ${index + 1} 项 · 晚 ${DshnMotion.staggerDelay(index)}ms", "Item ${index + 1} · +${DshnMotion.staggerDelay(index)} ms"),
-                            style = DshnType.CodeSmall,
+                            tr("第 ${index + 1} 项", "Item ${index + 1}"),
+                            style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "+${DshnMotion.staggerDelay(index)} ms",
+                            style = DshnType.NumberMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
