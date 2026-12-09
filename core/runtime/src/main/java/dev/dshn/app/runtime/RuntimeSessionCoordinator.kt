@@ -40,7 +40,6 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.util.Base64
 import java.util.UUID
 
 /**
@@ -1831,14 +1830,8 @@ class RuntimeSessionCoordinator(
             // Pictures restored from history carry only DSH's attachment reference: read their bytes first.
             val sid = _activeSessionId.value
             scope.launch {
-                val loaded = shown.map { img ->
-                    if (img.base64Data.isNotBlank()) {
-                        img
-                    } else {
-                        val bytes = img.attachmentRef?.let { loadAttachmentImage(it) }
-                        bytes?.let { img.copy(base64Data = Base64.getEncoder().encodeToString(it)) }
-                    }
-                }
+                // scope is Main.immediate; the read and the base64 (up to 4 MiB per picture) run on Default.
+                val loaded = fillHistoryImageData(shown) { loadAttachmentImage(it) }
                 if (_activeSessionId.value != sid || _streaming.value || _sessionBusy.value || _messages.value !== before) {
                     return@launch
                 }
