@@ -13,7 +13,6 @@ import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
 import dev.dshn.app.data.resolveIsZhLocale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1860,14 +1859,12 @@ class RuntimeSessionCoordinator(
         resendLastPrompt(last, before, lastUserIdx, shown.filter { it.base64Data.isNotBlank() })
     }
 
-    /** Bytes of a picture restored from session history, read through the session bridge; null on failure. */
-    suspend fun loadAttachmentImage(refJson: String): ByteArray? = try {
-        runtimeController.readAttachmentImageFromBridge(refJson)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        null
-    }
+    /**
+     * Bytes of a picture restored from session history, read through the session bridge; null on failure,
+     * including the 10 s service-bind timeout (otherwise it would surface as a silent cancellation).
+     */
+    suspend fun loadAttachmentImage(refJson: String): ByteArray? =
+        nullOnFailure { runtimeController.readAttachmentImageFromBridge(refJson) }
 
     private fun resendLastPrompt(
         last: String,
