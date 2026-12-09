@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
@@ -34,7 +35,8 @@ import dev.dshn.core.ui.tr
 @Composable
 fun DiagnosticsScreen(
     vm: EnvironmentDiagnosticsViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenMotionCatalog: () -> Unit = {}
 ) {
     val logs by vm.runtimeLogs.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
@@ -70,6 +72,16 @@ fun DiagnosticsScreen(
                         icon = Icons.Rounded.CleaningServices,
                         onClick = { confirmClear = true },
                         showChevron = false
+                    )
+                }
+            }
+            item {
+                SettingsGroup(title = tr("开发者工具", "Developer tools")) {
+                    SettingsRow(
+                        tr("动效目录", "Motion catalog"),
+                        icon = Icons.Rounded.Animation,
+                        subtitle = tr("规格、修饰符、触感和色板，开发用", "Specs, modifiers, haptics and colours, for developers"),
+                        onClick = onOpenMotionCatalog
                     )
                 }
             }
