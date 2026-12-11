@@ -165,6 +165,8 @@ class RuntimeSessionCoordinator(
     private var currentAssistantMsgId: String? = null
     private val streamTextBuf = StringBuilder()
     private val streamThinkBuf = StringBuilder()
+    private var streamThinkingStartedAtMs: Long = 0L
+    private var streamThinkingFinishedAtMs: Long = 0L
     private val streamImages = mutableListOf<UiImageAttachment>()
     private val streamTools = mutableListOf<UiToolCall>()
     private var streamFlushJob: Job? = null
@@ -375,6 +377,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = null
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamTools.clear()
     }
 
@@ -521,7 +525,9 @@ class RuntimeSessionCoordinator(
                                 commandOrTarget = meta?.commandOrTarget.orEmpty(),
                                 requestedSandboxMode = meta?.requestedSandboxMode,
                                 justification = meta?.justification,
-                                rawInputPreview = meta?.rawInputPreview.orEmpty()
+                                rawInputPreview = meta?.rawInputPreview.orEmpty(),
+                                toolKind = meta?.toolKind,
+                                rawCommand = meta?.rawCommand
                             )
                             pendingPermissionsBySession.getOrPut(ev.sessionId) { ArrayDeque() }.addLast(item)
                             syncPendingDialogs()
@@ -1757,6 +1763,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = assistantId
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamImages.clear()
         streamTools.clear()
         streamFlushJob?.cancel()
@@ -1921,6 +1929,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = assistantId
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamTools.clear()
         streamFlushJob?.cancel()
         streamFlushJob = null
@@ -1977,6 +1987,9 @@ class RuntimeSessionCoordinator(
                     override fun onTextDelta(chunk: String) {
                         scope.launch(Dispatchers.Main.immediate) {
                             if (currentAssistantMsgId == assistantId) {
+                                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                                }
                                 streamTextBuf.append(chunk)
                                 scheduleStreamingAssistantSync()
                             }
@@ -1986,6 +1999,9 @@ class RuntimeSessionCoordinator(
                     override fun onReasoningDelta(chunk: String) {
                         scope.launch(Dispatchers.Main.immediate) {
                             if (currentAssistantMsgId == assistantId) {
+                                if (streamThinkingStartedAtMs == 0L && chunk.isNotEmpty()) {
+                                    streamThinkingStartedAtMs = System.currentTimeMillis()
+                                }
                                 streamThinkBuf.append(chunk)
                                 scheduleStreamingAssistantSync()
                             }
@@ -2211,11 +2227,13 @@ class RuntimeSessionCoordinator(
         if (type == "tool_call") {
             val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val title = u["title"]?.jsonPrimitive?.contentOrNull
+            val kind = u["kind"]?.jsonPrimitive?.contentOrNull
             permissionApprovalStore.recordToolCall(
                 sessionId = sessionId.ifBlank { activeSid.orEmpty() },
                 toolCallId = id,
                 title = title,
-                rawInput = u["rawInput"]
+                rawInput = u["rawInput"],
+                toolKind = kind
             )
         }
         if (sessionId.isNotEmpty() && activeSid != null && sessionId != activeSid) {
@@ -2229,6 +2247,8 @@ class RuntimeSessionCoordinator(
             currentAssistantMsgId = assistantId
             streamTextBuf.clear()
             streamThinkBuf.clear()
+            streamThinkingStartedAtMs = 0L
+            streamThinkingFinishedAtMs = 0L
             streamImages.clear()
             streamTools.clear()
             streamFlushJob?.cancel()
@@ -2239,6 +2259,9 @@ class RuntimeSessionCoordinator(
         }
         when (type) {
             "agent_message_chunk" -> {
+                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                }
                 val imgB64 = u["imageBase64"]?.jsonPrimitive?.contentOrNull
                 val imgMime = u["imageMimeType"]?.jsonPrimitive?.contentOrNull
                 if (!imgB64.isNullOrBlank() && !imgMime.isNullOrBlank()) {
@@ -2256,16 +2279,32 @@ class RuntimeSessionCoordinator(
                 }
             }
             "agent_thought_chunk" -> {
-                streamThinkBuf.append(u["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val chunkText = u["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (streamThinkingStartedAtMs == 0L && chunkText.isNotEmpty()) {
+                    streamThinkingStartedAtMs = System.currentTimeMillis()
+                }
+                streamThinkBuf.append(chunkText)
                 scheduleStreamingAssistantSync()
             }
             "tool_call" -> {
+                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                }
                 val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val title = u["title"]?.jsonPrimitive?.contentOrNull ?: "tool"
+                val kind = u["kind"]?.jsonPrimitive?.contentOrNull
                 val status = u["status"]?.jsonPrimitive?.contentOrNull ?: "running"
                 val rawIn = u["rawInput"]?.let { summarizeJson(it) }.orEmpty()
                 val idx = streamTools.indexOfFirst { it.toolCallId == id }
-                val tc = UiToolCall(id, title, status, inputSummary = rawIn)
+                val startedAt = if (idx >= 0 && streamTools[idx].startedAtMs > 0L) streamTools[idx].startedAtMs else System.currentTimeMillis()
+                val tc = UiToolCall(
+                    toolCallId = id,
+                    title = title,
+                    status = status,
+                    inputSummary = rawIn,
+                    kind = kind,
+                    startedAtMs = startedAt
+                )
                 if (idx >= 0) streamTools[idx] = tc else streamTools.add(tc)
                 flushStreamingAssistantMessageNow()
             }
@@ -2276,6 +2315,8 @@ class RuntimeSessionCoordinator(
                 val contentStr = extractedText?.let { clipToolSummary(it) }
                     ?: u["content"]?.let { summarizeJson(it) }.orEmpty()
                 val unknown = contentStr.contains("TOOL_OUTCOME_UNKNOWN")
+                val terminal = status.equals("completed", true) || status.equals("failed", true) || status.equals("error", true)
+                val now = if (terminal) System.currentTimeMillis() else 0L
                 val idx = streamTools.indexOfFirst { it.toolCallId == id }
                 if (idx >= 0) {
                     val prev = streamTools[idx]
@@ -2283,7 +2324,8 @@ class RuntimeSessionCoordinator(
                         status = status.ifEmpty { prev.status },
                         outputSummary = if (contentStr.isNotEmpty()) contentStr else prev.outputSummary,
                         isError = status == "failed" || status == "error" || prev.isError,
-                        outcomeUnknown = prev.outcomeUnknown || unknown
+                        outcomeUnknown = prev.outcomeUnknown || unknown,
+                        finishedAtMs = if (prev.finishedAtMs > 0L) prev.finishedAtMs else now
                     )
                 } else {
                     streamTools.add(
@@ -2293,7 +2335,8 @@ class RuntimeSessionCoordinator(
                             status = status,
                             outputSummary = contentStr,
                             isError = status == "failed",
-                            outcomeUnknown = unknown
+                            outcomeUnknown = unknown,
+                            finishedAtMs = now
                         )
                     )
                 }
@@ -2358,7 +2401,9 @@ class RuntimeSessionCoordinator(
             thinking = streamThinkBuf.toString(),
             images = streamImages.toList(),
             tools = streamTools.toList(),
-            isStreaming = true
+            isStreaming = true,
+            thinkingStartedAtMs = streamThinkingStartedAtMs,
+            thinkingFinishedAtMs = streamThinkingFinishedAtMs
         )
         _messages.value = _messages.value.map { if (it.id == msgId) updated else it }
     }
@@ -2366,6 +2411,10 @@ class RuntimeSessionCoordinator(
     private fun finalizeStreamingMessage() {
         streamFlushJob?.cancel()
         streamFlushJob = null
+        if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+            streamThinkingFinishedAtMs = System.currentTimeMillis()
+            streamFlushDirty = true
+        }
         if (streamFlushDirty && currentAssistantMsgId != null) {
             streamFlushDirty = false
             syncStreamingAssistantMessage()
@@ -2376,6 +2425,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = null
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamImages.clear()
         streamTools.clear()
         if (msgId != null) {

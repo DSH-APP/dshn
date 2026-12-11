@@ -373,14 +373,12 @@ fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
                     modifier = Modifier.weight(1f)
                 )
                 if (onCopy != null) {
-                    IconButton(onClick = { onCopy(code) }, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = tr("复制代码", "Copy code"),
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    dev.dshn.core.ui.components.DshnCopyButton(
+                        onCopy = { onCopy(code) },
+                        contentDescription = tr("复制代码", "Copy code"),
+                        iconSize = 16.dp,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Box(

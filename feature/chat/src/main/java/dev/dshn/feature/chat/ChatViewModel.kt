@@ -19,6 +19,7 @@ import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.ImageAttachmentProcessor
+import dev.dshn.app.runtime.PendingAcpPermissionUi
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
@@ -73,6 +74,7 @@ class ChatViewModel(
     val sessionsLoading: StateFlow<Boolean> = runtimeSessionCoordinator.sessionsLoading
     val sessionsError: StateFlow<String?> = runtimeSessionCoordinator.sessionsError
     val sessionsAwaitingInput: StateFlow<Set<String>> = runtimeSessionCoordinator.sessionsAwaitingInput
+    val pendingPermission: StateFlow<PendingAcpPermissionUi?> = runtimeSessionCoordinator.pendingPermission
     val activeSessionApprovals: StateFlow<SessionApprovalSnapshot> = runtimeSessionCoordinator.activeSessionApprovals
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress

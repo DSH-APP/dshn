@@ -1,10 +1,5 @@
 package dev.dshn.core.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,7 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -53,7 +47,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.dshn.core.ui.components.DshnCopyButton
+import dev.dshn.core.ui.components.DshnTypingDots
+import dev.dshn.core.ui.motion.breathing
 
 enum class PillTone { NEUTRAL, INFO, SUCCESS, WARNING, ERROR }
 
@@ -135,21 +131,11 @@ fun StatusPill(
 @Composable
 fun StatusDot(tone: PillTone, modifier: Modifier = Modifier, size: Dp = 8.dp, pulsing: Boolean = false) {
     val color = toneAccent(tone)
-    val alpha = if (pulsing) {
-        val transition = rememberInfiniteTransition(label = "dot")
-        val a by transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-            label = "dotAlpha"
-        )
-        a
-    } else 1f
     Box(
         modifier = modifier
             .size(size)
-            .alpha(alpha)
             .clip(CircleShape)
+            .breathing(enabled = pulsing)
             .background(color)
     )
 }
@@ -509,27 +495,7 @@ fun InfoBanner(
 
 @Composable
 fun TypingDots(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
-    val transition = rememberInfiniteTransition(label = "typing")
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (i in 0 until 3) {
-            val a by transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 600, delayMillis = i * 160),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "typingDot$i"
-            )
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .alpha(a)
-                    .clip(CircleShape)
-                    .background(color)
-            )
-        }
-    }
+    DshnTypingDots(modifier = modifier, color = color)
 }
 
 @Composable
@@ -608,14 +574,12 @@ fun CopyableCodeBox(
                         modifier = Modifier.weight(1f)
                     )
                     if (onCopy != null) {
-                        IconButton(onClick = onCopy, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                Icons.Rounded.ContentCopy,
-                                contentDescription = tr("复制", "Copy"),
-                                modifier = Modifier.size(15.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        DshnCopyButton(
+                            onCopy = onCopy,
+                            contentDescription = tr("复制", "Copy"),
+                            iconSize = 15.dp,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }

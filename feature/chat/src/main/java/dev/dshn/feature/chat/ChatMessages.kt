@@ -9,13 +9,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,20 +35,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Cancel
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.StopCircle
@@ -59,7 +55,6 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,9 +65,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -80,9 +75,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -90,16 +85,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiToolCall
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.MarkdownText
-import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.TypingDots
-import dev.dshn.core.ui.toneAccent
+import dev.dshn.core.ui.components.DshnCopyButton
+import dev.dshn.core.ui.components.DshnTaskRail
+import dev.dshn.core.ui.components.DshnThinkingBlock
+import dev.dshn.core.ui.components.DshnToolCallCard
+import dev.dshn.core.ui.components.DshnToolStatus
+import dev.dshn.core.ui.components.TaskRailCometTone
+import dev.dshn.core.ui.components.TaskRailNodeState
+import dev.dshn.core.ui.components.TaskRailStep
+import dev.dshn.core.ui.motion.DshnHaptic
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.rememberHaptics
+import dev.dshn.core.ui.motion.riseIn
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -259,12 +264,56 @@ private fun SuggestionPill(s: Suggestion, enabled: Boolean, modifier: Modifier =
     }
 }
 
+/**
+ * Tracks message ids already present in the session so `riseIn` animates only genuinely new messages,
+ * never restored history batches or LazyColumn items scrolled back into view (UI standard §9.3, §9.4).
+ */
+internal class NewMessageTracker(initialIds: Collection<String>) {
+    private val known = HashSet<String>(initialIds)
+    private var lastCount: Int = initialIds.size
+
+    fun onMessagesSnapshot(messages: List<UiChatMessage>) {
+        // Async history load after switching chats populates an empty list with non-streaming messages.
+        if (lastCount == 0 && messages.size >= 2 && messages.none { it.isStreaming }) {
+            for (m in messages) known.add(m.id)
+        }
+        lastCount = messages.size
+    }
+
+    fun consumeShouldRise(messageId: String): Boolean = known.add(messageId)
+}
+
+internal fun resolveToolVisualStatus(tool: UiToolCall, waitingToolCallId: String?): DshnToolStatus = when {
+    waitingToolCallId != null && tool.toolCallId == waitingToolCallId -> DshnToolStatus.WaitingApproval
+    tool.outcomeUnknown -> DshnToolStatus.Unknown
+    tool.isError || tool.status.equals("failed", true) || tool.status.equals("error", true) -> DshnToolStatus.Failed
+    tool.status.equals("completed", true) -> DshnToolStatus.Done
+    else -> DshnToolStatus.Running
+}
+
+/**
+ * Picks at most one tool call on screen to carry the active status light ("one light per screen",
+ * UI standard §1.1, §6): a tool waiting for user approval always wins; otherwise the latest running
+ * tool of the active streaming assistant turn.
+ */
+internal fun resolveLitToolCallId(messages: List<UiChatMessage>, waitingToolCallId: String?): String? {
+    if (!waitingToolCallId.isNullOrBlank()) {
+        val found = messages.any { m -> m.tools.any { it.toolCallId == waitingToolCallId } }
+        if (found) return waitingToolCallId
+    }
+    val activeAssistant = messages.lastOrNull { it.role == "assistant" && it.isStreaming } ?: return null
+    return activeAssistant.tools.lastOrNull { tool ->
+        resolveToolVisualStatus(tool, waitingToolCallId = null) == DshnToolStatus.Running
+    }?.toolCallId
+}
+
 @Composable
 internal fun MessageList(
     sessionId: String?,
     messages: List<UiChatMessage>,
     streaming: Boolean,
     canChat: Boolean,
+    waitingToolCallId: String? = null,
     speakingMessageId: String?,
     speakingLoading: Boolean,
     scrollToBottomNonce: Int,
@@ -275,7 +324,12 @@ internal fun MessageList(
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val timing = currentMotionTiming()
     var follow by remember { mutableStateOf(true) }
+
+    val tracker = remember(sessionId) { NewMessageTracker(messages.map { it.id }) }
+    tracker.onMessagesSnapshot(messages)
+    val litToolCallId = resolveLitToolCallId(messages, waitingToolCallId)
 
     val atBottom by remember {
         derivedStateOf {
@@ -331,9 +385,18 @@ internal fun MessageList(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
+                val shouldRise = remember(sessionId, msg.id) { tracker.consumeShouldRise(msg.id) }
+                val itemModifier = Modifier
+                    .animateItem(
+                        fadeInSpec = null,
+                        placementSpec = timing.spring(DshnMotion.Gentle),
+                        fadeOutSpec = null
+                    )
+                    .riseIn(enabled = shouldRise)
                 when (msg.role) {
                     "user" -> UserMessage(
                         msg = msg,
+                        modifier = itemModifier,
                         onCopy = { onCopy(msg.text) },
                         onEdit = { onEdit(msg.text) }
                     )
@@ -341,13 +404,16 @@ internal fun MessageList(
                         msg = msg,
                         isLast = msg.id == lastAssistantId,
                         canRegenerate = !streaming && canChat,
+                        waitingToolCallId = waitingToolCallId,
+                        litToolCallId = litToolCallId,
                         isSpeaking = speakingMessageId == msg.id,
                         isSpeakingLoading = speakingMessageId == msg.id && speakingLoading,
+                        modifier = itemModifier,
                         onCopy = onCopy,
                         onRegenerate = onRegenerate,
                         onToggleReadAloud = { onToggleReadAloud(msg.id, msg.text) }
                     )
-                    else -> SystemNotice(msg)
+                    else -> SystemNotice(msg, modifier = itemModifier)
                 }
             }
         }
@@ -377,15 +443,27 @@ internal fun MessageList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserMessage(msg: UiChatMessage, onCopy: () -> Unit, onEdit: () -> Unit) {
+private fun UserMessage(
+    msg: UiChatMessage,
+    modifier: Modifier = Modifier,
+    onCopy: () -> Unit,
+    onEdit: () -> Unit
+) {
     val semantic = LocalDshnColors.current
+    val haptics = rememberHaptics()
     var menu by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Box(Modifier.fillMaxWidth(0.86f), contentAlignment = Alignment.CenterEnd) {
             Surface(
                 color = semantic.userBubble,
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { menu = true })
+                modifier = Modifier.combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptics(DshnHaptic.LongPress)
+                        menu = true
+                    }
+                )
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (msg.images.isNotEmpty()) {
@@ -421,69 +499,229 @@ private fun AssistantMessage(
     msg: UiChatMessage,
     isLast: Boolean,
     canRegenerate: Boolean,
+    waitingToolCallId: String?,
+    litToolCallId: String?,
     isSpeaking: Boolean,
     isSpeakingLoading: Boolean,
+    modifier: Modifier = Modifier,
     onCopy: (String) -> Unit,
     onRegenerate: () -> Unit,
     onToggleReadAloud: () -> Unit
 ) {
     val nothingYet = msg.text.isEmpty() && msg.thinking.isEmpty() && msg.tools.isEmpty() && msg.images.isEmpty()
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (msg.thinking.isNotEmpty()) {
-            ThinkingBlock(
-                id = msg.id,
-                thinking = msg.thinking,
-                live = msg.isStreaming && msg.text.isEmpty() && msg.tools.isEmpty()
-            )
-        }
-        if (msg.tools.isNotEmpty()) {
-            ToolCallsGroup(msg.tools)
-        }
-        if (msg.images.isNotEmpty()) {
-            MessageImagesRow(msg.images)
-        }
-        if (msg.text.isNotEmpty()) {
-            val rendered = rememberThrottledText(msg.text, msg.isStreaming)
-            SelectionContainer {
-                MarkdownText(
-                    text = rendered,
-                    onCopyCode = { onCopy(it) }
+    val thinkingLive = msg.isStreaming && msg.text.isEmpty() && msg.tools.isEmpty()
+
+    if (msg.tools.isEmpty()) {
+        // Pure Q&A turn: no task rail (UI standard §6, §11.2).
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (msg.thinking.isNotEmpty()) {
+                DshnThinkingBlock(
+                    id = msg.id,
+                    thinking = msg.thinking,
+                    live = thinkingLive,
+                    startedAtMs = msg.thinkingStartedAtMs,
+                    finishedAtMs = msg.thinkingFinishedAtMs
                 )
             }
-        }
-        if (msg.isStreaming) {
-            if (nothingYet) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TypingDots()
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        tr("正在思考", "Thinking"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (msg.images.isNotEmpty()) {
+                MessageImagesRow(msg.images)
+            }
+            if (msg.text.isNotEmpty()) {
+                val rendered = rememberThrottledText(msg.text, msg.isStreaming)
+                SelectionContainer {
+                    MarkdownText(
+                        text = rendered,
+                        onCopyCode = { onCopy(it) }
                     )
                 }
-            } else {
-                TypingDots(Modifier.padding(top = 2.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
             }
-        } else if (msg.text.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                MessageActionIcon(Icons.Rounded.ContentCopy, tr("复制", "Copy")) { onCopy(msg.text) }
-                if (isSpeakingLoading) {
-                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            AssistantFooter(
+                msg = msg,
+                nothingYet = nothingYet,
+                isLast = isLast,
+                canRegenerate = canRegenerate,
+                isSpeaking = isSpeaking,
+                isSpeakingLoading = isSpeakingLoading,
+                onCopy = onCopy,
+                onRegenerate = onRegenerate,
+                onToggleReadAloud = onToggleReadAloud
+            )
+        }
+        return
+    }
+
+    // Tool-using turn: render steps along the 22dp task rail with the sliding comet (UI standard §6, §11.2).
+    val waitingInMsg = msg.tools.firstOrNull { it.toolCallId == waitingToolCallId }
+    val litInMsg = msg.tools.firstOrNull { it.toolCallId == litToolCallId }
+    val hasAnswerStep = msg.images.isNotEmpty() || msg.text.isNotEmpty()
+
+    val (activeStepId, cometTone) = when {
+        waitingInMsg != null -> "tool-${waitingInMsg.toolCallId}" to TaskRailCometTone.Waiting
+        litInMsg != null -> "tool-${litInMsg.toolCallId}" to TaskRailCometTone.Live
+        thinkingLive -> "thinking" to TaskRailCometTone.Thinking
+        msg.isStreaming && hasAnswerStep -> "answer" to TaskRailCometTone.Live
+        else -> null to TaskRailCometTone.Live
+    }
+
+    val steps = buildList {
+        if (msg.thinking.isNotEmpty()) {
+            add(
+                TaskRailStep(
+                    id = "thinking",
+                    nodeState = if (thinkingLive) TaskRailNodeState.Active else TaskRailNodeState.Past
+                ) {
+                    DshnThinkingBlock(
+                        id = msg.id,
+                        thinking = msg.thinking,
+                        live = thinkingLive,
+                        startedAtMs = msg.thinkingStartedAtMs,
+                        finishedAtMs = msg.thinkingFinishedAtMs
+                    )
+                }
+            )
+        }
+        for (tool in msg.tools) {
+            val toolStatus = resolveToolVisualStatus(tool, waitingToolCallId)
+            val nodeState = when (toolStatus) {
+                DshnToolStatus.Failed -> TaskRailNodeState.Failed
+                DshnToolStatus.Running, DshnToolStatus.WaitingApproval -> TaskRailNodeState.Active
+                DshnToolStatus.Done, DshnToolStatus.Unknown -> TaskRailNodeState.Past
+            }
+            add(
+                TaskRailStep(
+                    id = "tool-${tool.toolCallId}",
+                    nodeState = nodeState
+                ) {
+                    DshnToolCallCard(
+                        id = tool.toolCallId,
+                        title = tool.title.ifEmpty { tool.toolCallId },
+                        status = toolStatus,
+                        isLit = tool.toolCallId == litToolCallId,
+                        inputSummary = tool.inputSummary,
+                        outputSummary = tool.outputSummary,
+                        startedAtMs = tool.startedAtMs,
+                        finishedAtMs = tool.finishedAtMs,
+                        icon = toolIconFor(tool)
+                    )
+                }
+            )
+        }
+        if (hasAnswerStep) {
+            add(
+                TaskRailStep(
+                    id = "answer",
+                    nodeState = if (msg.isStreaming) TaskRailNodeState.Active else TaskRailNodeState.Past
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (msg.images.isNotEmpty()) {
+                            MessageImagesRow(msg.images)
+                        }
+                        if (msg.text.isNotEmpty()) {
+                            val rendered = rememberThrottledText(msg.text, msg.isStreaming)
+                            SelectionContainer {
+                                MarkdownText(
+                                    text = rendered,
+                                    onCopyCode = { onCopy(it) }
+                                )
+                            }
+                        }
                     }
-                } else {
-                    MessageActionIcon(
-                        icon = if (isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
-                        desc = if (isSpeaking) tr("停止朗读", "Stop reading") else tr("朗读回复", "Read aloud"),
-                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    ) { onToggleReadAloud() }
                 }
-                if (isLast && canRegenerate) {
-                    MessageActionIcon(Icons.Rounded.Refresh, tr("重新生成", "Regenerate")) { onRegenerate() }
+            )
+        }
+    }
+
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        DshnTaskRail(
+            steps = steps,
+            activeStepId = activeStepId,
+            cometTone = cometTone,
+            turnActive = msg.isStreaming || waitingInMsg != null
+        )
+        AssistantFooter(
+            msg = msg,
+            nothingYet = nothingYet,
+            isLast = isLast,
+            canRegenerate = canRegenerate,
+            isSpeaking = isSpeaking,
+            isSpeakingLoading = isSpeakingLoading,
+            onCopy = onCopy,
+            onRegenerate = onRegenerate,
+            onToggleReadAloud = onToggleReadAloud,
+            modifier = Modifier.padding(start = 22.dp)
+        )
+    }
+}
+
+@Composable
+private fun AssistantFooter(
+    msg: UiChatMessage,
+    nothingYet: Boolean,
+    isLast: Boolean,
+    canRegenerate: Boolean,
+    isSpeaking: Boolean,
+    isSpeakingLoading: Boolean,
+    onCopy: (String) -> Unit,
+    onRegenerate: () -> Unit,
+    onToggleReadAloud: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (msg.isStreaming) {
+        if (nothingYet) {
+            Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+                TypingDots()
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tr("正在思考", "Thinking"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            TypingDots(
+                modifier = modifier.padding(top = 2.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            )
+        }
+    } else if (msg.text.isNotEmpty()) {
+        Row(
+            modifier = modifier,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DshnCopyButton(
+                onCopy = { onCopy(msg.text) },
+                contentDescription = tr("复制", "Copy")
+            )
+            if (isSpeakingLoading) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
+            } else {
+                MessageActionIcon(
+                    icon = if (isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                    desc = if (isSpeaking) tr("停止朗读", "Stop reading") else tr("朗读回复", "Read aloud"),
+                    tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                ) { onToggleReadAloud() }
+            }
+            if (isLast && canRegenerate) {
+                MessageActionIcon(Icons.Rounded.Refresh, tr("重新生成", "Regenerate")) { onRegenerate() }
             }
         }
+    }
+}
+
+private fun toolIconFor(tool: UiToolCall): ImageVector {
+    val name = tool.title.trim().lowercase()
+    val kind = tool.kind?.trim()?.lowercase().orEmpty()
+    return when {
+        kind == "delete" || name in setOf("delete", "delete_file", "remove", "rm") -> Icons.Rounded.DeleteOutline
+        name.startsWith("device_") -> Icons.Rounded.PhoneAndroid
+        kind == "execute" || name in setOf("bash", "sh", "pwsh", "shell", "exec", "terminal", "ptc") -> Icons.Rounded.Terminal
+        kind == "edit" || name in setOf("write", "edit", "str_replace_editor", "apply_patch") -> Icons.Rounded.Edit
+        kind in setOf("read", "search", "fetch") || name in setOf("read", "read_image", "glob", "grep", "web_search", "web_fetch") ->
+            Icons.Rounded.Description
+        else -> Icons.Rounded.Build
     }
 }
 
@@ -559,177 +797,10 @@ private fun MessageActionIcon(
 }
 
 @Composable
-private fun ThinkingBlock(id: String, thinking: String, live: Boolean) {
-    val semantic = LocalDshnColors.current
-    var userToggled by remember(id) { mutableStateOf<Boolean?>(null) }
-    val expanded = userToggled ?: live
-    Column {
-        Surface(
-            onClick = { userToggled = !expanded },
-            shape = RoundedCornerShape(10.dp),
-            color = semantic.subtleBg
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Rounded.Psychology,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (live) tr("思考中…", "Thinking…") else tr("已深度思考 · ${thinking.length} 字", "Thought · ${thinking.length} chars"),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        AnimatedVisibility(visible = expanded) {
-            Row(
-                Modifier
-                    .padding(top = 8.dp, start = 4.dp)
-                    .height(IntrinsicSize.Min)
-            ) {
-                Box(
-                    Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(semantic.thinkingBar, RoundedCornerShape(1.dp))
-                )
-                Spacer(Modifier.width(10.dp))
-                SelectionContainer {
-                    Text(
-                        thinking,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolCallsGroup(tools: List<UiToolCall>) {
-    val semantic = LocalDshnColors.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, semantic.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column {
-            tools.forEachIndexed { idx, tool ->
-                if (idx > 0) HorizontalDivider(color = semantic.cardBorder)
-                ToolCallRow(tool)
-            }
-        }
-    }
-}
-
-private enum class ToolState { RUNNING, DONE, FAILED, UNKNOWN }
-
-private fun toolState(tool: UiToolCall): ToolState = when {
-    tool.outcomeUnknown -> ToolState.UNKNOWN
-    tool.isError || tool.status.equals("failed", true) || tool.status.equals("error", true) -> ToolState.FAILED
-    tool.status.equals("completed", true) -> ToolState.DONE
-    else -> ToolState.RUNNING
-}
-
-@Composable
-private fun ToolCallRow(tool: UiToolCall) {
-    val semantic = LocalDshnColors.current
-    var expanded by remember(tool.toolCallId) { mutableStateOf(false) }
-    val state = toolState(tool)
-    val (label, tone) = when (state) {
-        ToolState.RUNNING -> tr("执行中", "Running") to PillTone.INFO
-        ToolState.DONE -> tr("完成", "Done") to PillTone.SUCCESS
-        ToolState.FAILED -> tr("失败", "Failed") to PillTone.ERROR
-        ToolState.UNKNOWN -> tr("结果未知", "Unknown") to PillTone.WARNING
-    }
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                when (state) {
-                    ToolState.RUNNING -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp)
-                    ToolState.DONE -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(18.dp))
-                    ToolState.FAILED -> Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                    ToolState.UNKNOWN -> Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, tint = semantic.warning, modifier = Modifier.size(18.dp))
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                tool.title.ifEmpty { tool.toolCallId },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = toneAccent(tone))
-            Icon(
-                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.outline
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (tool.inputSummary.isNotEmpty()) ToolIoBox(tr("输入", "Input"), tool.inputSummary)
-                if (tool.outputSummary.isNotEmpty()) ToolIoBox(tr("输出", "Output"), tool.outputSummary)
-                if (tool.inputSummary.isEmpty() && tool.outputSummary.isEmpty()) {
-                    Text(tr("暂无详细信息", "No details yet"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolIoBox(label: String, text: String) {
-    val semantic = LocalDshnColors.current
-    Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Surface(shape = RoundedCornerShape(10.dp), color = semantic.codeBg, modifier = Modifier.fillMaxWidth()) {
-        SelectionContainer {
-            Text(
-                text,
-                modifier = Modifier
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(10.dp),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-    }
-}
-
-@Composable
-private fun SystemNotice(msg: UiChatMessage) {
+private fun SystemNotice(msg: UiChatMessage, modifier: Modifier = Modifier) {
     val semantic = LocalDshnColors.current
     val error = msg.isError || msg.isUnknownOutcomeBanner
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             color = if (error) MaterialTheme.colorScheme.errorContainer else semantic.subtleBg,
             shape = RoundedCornerShape(12.dp)

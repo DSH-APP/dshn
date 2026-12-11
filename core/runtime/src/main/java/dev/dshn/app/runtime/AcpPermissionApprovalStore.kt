@@ -32,7 +32,9 @@ data class AcpToolCallMetadata(
     val commandOrTarget: String = "",
     val requestedSandboxMode: String? = null,
     val justification: String? = null,
-    val rawInputPreview: String = ""
+    val rawInputPreview: String = "",
+    val toolKind: String? = null,
+    val rawCommand: String? = null
 )
 
 /**
@@ -48,11 +50,22 @@ class AcpPermissionApprovalStore {
     private val recentToolCalls = LinkedHashMap<String, LinkedHashMap<String, AcpToolCallMetadata>>()
 
     @Synchronized
-    fun recordToolCall(sessionId: String, toolCallId: String, title: String?, rawInput: JsonElement?) {
+    fun recordToolCall(
+        sessionId: String,
+        toolCallId: String,
+        title: String?,
+        rawInput: JsonElement?,
+        toolKind: String? = null
+    ) {
         if (toolCallId.isBlank()) return
         val sid = sessionId.trim()
         val perSession = recentToolCalls.getOrPut(sid) { LinkedHashMap() }
-        val meta = extractToolCallMetadata(toolCallId = toolCallId, title = title, rawInput = rawInput)
+        val meta = extractToolCallMetadata(
+            toolCallId = toolCallId,
+            title = title,
+            rawInput = rawInput,
+            toolKind = toolKind
+        )
         perSession[toolCallId] = meta
         while (perSession.size > MAX_CACHED_TOOLS_PER_SESSION) {
             val eldest = perSession.entries.iterator().next().key
@@ -172,7 +185,8 @@ class AcpPermissionApprovalStore {
         fun extractToolCallMetadata(
             toolCallId: String,
             title: String?,
-            rawInput: JsonElement?
+            rawInput: JsonElement?,
+            toolKind: String? = null
         ): AcpToolCallMetadata {
             val toolName = title?.trim().orEmpty()
             val obj = rawInput as? JsonObject
@@ -185,7 +199,8 @@ class AcpPermissionApprovalStore {
                 return AcpToolCallMetadata(
                     toolCallId = toolCallId,
                     toolName = toolName,
-                    rawInputPreview = preview
+                    rawInputPreview = preview,
+                    toolKind = toolKind
                 )
             }
 
@@ -232,7 +247,9 @@ class AcpPermissionApprovalStore {
                 commandOrTarget = commandOrTarget,
                 requestedSandboxMode = requestedMode,
                 justification = justification?.take(360),
-                rawInputPreview = rawPreview
+                rawInputPreview = rawPreview,
+                toolKind = toolKind,
+                rawCommand = command
             )
         }
     }

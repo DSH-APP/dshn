@@ -60,9 +60,12 @@ import dev.dshn.app.runtime.ContextSectionInfo
 import dev.dshn.app.runtime.ContextSkillInfo
 import dev.dshn.app.runtime.ContextTokenUsage
 import dev.dshn.app.runtime.ContextToolInfo
+import dev.dshn.core.ui.DshnLight
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.DshnContextRing
+import dev.dshn.core.ui.components.DshnRollingNumber
 import dev.dshn.core.ui.tr
 import java.util.Locale
 
@@ -99,10 +102,12 @@ internal fun ContextUsageMenuChip(
     val effectiveSize = if (size > 0L) size else (snapshot?.contextWindow ?: 0L)
     val effectiveUsed = if (used > 0L) used else (snapshot?.usedTokens ?: 0L)
     val fraction = if (effectiveSize > 0L) (effectiveUsed.toFloat() / effectiveSize.toFloat()).coerceIn(0f, 1f) else 0f
-    val ringColor = when {
-        fraction > 0.85f -> MaterialTheme.colorScheme.error
-        fraction > 0.6f -> semantic.warning
-        else -> MaterialTheme.colorScheme.primary
+    val palette = DshnLight.colors
+    val ringColor = DshnLight.contextRingColor(fraction, palette, MaterialTheme.colorScheme.primary)
+    val summaryTextColor = when {
+        fraction >= 0.95f -> MaterialTheme.colorScheme.onErrorContainer
+        fraction >= 0.80f -> semantic.onWarningContainer
+        else -> palette.brandText
     }
 
     Box {
@@ -119,23 +124,17 @@ internal fun ContextUsageMenuChip(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // A visible track makes the ring read as a usage gauge rather than a loading spinner,
-                // which matters when the percentage text is hidden on narrow screens.
-                CircularProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.5.dp,
-                    color = ringColor,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant
+                DshnContextRing(
+                    fraction = fraction,
+                    size = 18.dp,
+                    strokeWidth = 2.5.dp
                 )
                 if (showPercent) {
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        "${(fraction * 100).toInt()}%",
+                    Spacer(Modifier.width(4.dp))
+                    DshnRollingNumber(
+                        text = "${(fraction * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
+                        color = if (expanded) palette.brandText else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -193,7 +192,7 @@ internal fun ContextUsageMenuChip(
                     used = effectiveUsed,
                     size = effectiveSize,
                     fraction = fraction,
-                    ringColor = ringColor,
+                    ringColor = summaryTextColor,
                     breakdown = snapshot?.breakdown ?: ContextBreakdown(),
                     tokenUsage = snapshot?.tokenUsage ?: ContextTokenUsage(),
                     lastTurnUsage = snapshot?.lastTurnUsage
@@ -339,18 +338,26 @@ private fun ContextSummaryCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = if (size > 0L) {
-                            "${formatCompactTokens(used)} / ${formatCompactTokens(size)} (${(fraction * 100).toInt()}%)"
-                        } else if (used > 0L) {
-                            "${formatCompactTokens(used)} tokens"
-                        } else {
-                            tr("0 tokens（新对话）", "0 tokens (new chat)")
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ringColor
-                    )
+                    if (size > 0L) {
+                        DshnRollingNumber(
+                            text = "${formatCompactTokens(used)} / ${formatCompactTokens(size)} (${(fraction * 100).toInt()}%)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ringColor
+                        )
+                    } else if (used > 0L) {
+                        DshnRollingNumber(
+                            text = "${formatCompactTokens(used)} tokens",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ringColor
+                        )
+                    } else {
+                        Text(
+                            text = tr("0 tokens（新对话）", "0 tokens (new chat)"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ringColor
+                        )
+                    }
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(

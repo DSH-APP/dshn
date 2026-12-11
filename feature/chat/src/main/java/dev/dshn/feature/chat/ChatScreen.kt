@@ -100,6 +100,7 @@ fun ChatScreen(
     val interruptedBanner by vm.interruptedTurnBanner.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val sessionsAwaitingInput by vm.sessionsAwaitingInput.collectAsStateWithLifecycle()
+    val pendingPermission by vm.pendingPermission.collectAsStateWithLifecycle()
     val activeSessionApprovals by vm.activeSessionApprovals.collectAsStateWithLifecycle()
     val envManifest by vm.envManifest.collectAsStateWithLifecycle()
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
@@ -400,6 +401,7 @@ fun ChatScreen(
                                 messages = messages,
                                 streaming = streaming,
                                 canChat = canChat,
+                                waitingToolCallId = pendingPermission?.takeIf { it.sessionId == sessionId }?.toolCallId,
                                 speakingMessageId = voiceState.speakingMessageId,
                                 speakingLoading = voiceState.speakingLoading,
                                 scrollToBottomNonce = scrollToBottomNonce,

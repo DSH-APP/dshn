@@ -124,7 +124,7 @@ fun MotionCatalogScreen(onBack: () -> Unit) {
             ProvideDshnMotion(reduceMotion = reduce, timeScale = if (slow) 4f else 1f) {
                 SecondaryScaffold(
                     title = tr("动效目录", "Motion catalog"),
-                    subtitle = tr("开发用 · 地基第 1 批", "Developer tool · foundation batch 1"),
+                    subtitle = tr("开发用 · 第 1 批地基 + 第 2 批对话核心", "Developer tool · batch 1 foundation + batch 2 chat core"),
                     onBack = onBack
                 ) { inner ->
                     LazyColumn(
@@ -147,6 +147,7 @@ fun MotionCatalogScreen(onBack: () -> Unit) {
                                 onSlow = { slow = it }
                             )
                         }
+                        batch2CatalogCells()
                         item(key = "timing") { TimingCell() }
                         item(key = "springs") { SpringsCell() }
                         item(key = "press") { PressCell() }
@@ -169,7 +170,7 @@ fun MotionCatalogScreen(onBack: () -> Unit) {
 // Shared bits
 
 @Composable
-private fun CatalogCell(
+internal fun CatalogCell(
     title: String,
     spec: String,
     modifier: Modifier = Modifier,

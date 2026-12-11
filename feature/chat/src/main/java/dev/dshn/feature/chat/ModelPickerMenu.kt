@@ -1,8 +1,10 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -57,9 +60,11 @@ import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
-import dev.dshn.core.ui.PillTone
-import dev.dshn.core.ui.StatusDot
-import dev.dshn.core.ui.toneAccent
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnStatusDot
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 
 /**
@@ -351,82 +356,77 @@ internal fun ModelStatusPill(
     if (model == null) {
         when (resolveModelPillFallback(runtimeState, hasModelCredential, fastChatReady, readOnly, sessionBusy)) {
             ModelPillFallbackKind.NO_CREDENTIAL -> ModelPillTrigger(
-                tone = PillTone.WARNING,
+                dotState = AgentDotState.Idle,
                 label = tr("未配置模型", "Model not set"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = onOpenModelSettings,
                 modifier = modifier
             )
             ModelPillFallbackKind.READ_ONLY -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Idle,
                 label = tr("只读对话", "Read-only chat"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.STOPPING -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Booting,
                 label = tr("正在停止…", "Stopping…"),
                 expanded = false,
-                pulsing = true,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.SESSION_DISCONNECTED -> ModelPillTrigger(
-                tone = PillTone.ERROR,
+                dotState = AgentDotState.Error,
                 label = tr("对话未连接，点按重试", "Chat not connected, tap to retry"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = onRetryAttach,
                 modifier = modifier
             )
             ModelPillFallbackKind.STARTING -> ModelPillTrigger(
-                tone = PillTone.WARNING,
+                dotState = AgentDotState.Booting,
                 label = tr("正在启动…", "Starting…"),
                 expanded = false,
-                pulsing = true,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.START_FAILED -> ModelPillTrigger(
-                tone = PillTone.ERROR,
+                dotState = AgentDotState.Error,
                 label = tr("启动失败", "Failed to start"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.NOT_STARTED -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Idle,
                 label = tr("未启动", "Not started"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
         }
     } else {
-        val tone = when {
-            fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY -> PillTone.SUCCESS
-            runtimeState == RuntimeLifecycleState.DEGRADED -> PillTone.WARNING
-            runtimeState == RuntimeLifecycleState.ERROR -> PillTone.ERROR
-            else -> PillTone.NEUTRAL
+        val dotState = when {
+            runtimeState == RuntimeLifecycleState.ERROR -> AgentDotState.Error
+            runtimeState == RuntimeLifecycleState.STARTING -> AgentDotState.Booting
+            streaming && (fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED) ->
+                AgentDotState.Busy
+            fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED ->
+                AgentDotState.Ready
+            else -> AgentDotState.Idle
         }
         ModelEffortMenu(model, groups.effort, onSetOption) { expanded, label, onClick ->
             ModelPillTrigger(
-                tone = tone,
+                dotState = dotState,
                 label = label,
                 expanded = expanded,
-                pulsing = streaming && tone == PillTone.SUCCESS,
                 chevron = true,
                 onClick = onClick,
                 modifier = modifier
@@ -437,33 +437,45 @@ internal fun ModelStatusPill(
 
 @Composable
 private fun ModelPillTrigger(
-    tone: PillTone,
+    dotState: AgentDotState,
     label: String,
     expanded: Boolean,
-    pulsing: Boolean,
     chevron: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val dotColor = toneAccent(tone)
+    val timing = currentMotionTiming()
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "modelChevron"
+    )
+    val dotStateDesc = when (dotState) {
+        AgentDotState.Idle -> tr("未启动", "Idle")
+        AgentDotState.Booting -> tr("启动中", "Starting")
+        AgentDotState.Ready -> tr("就绪", "Ready")
+        AgentDotState.Busy -> tr("工作中", "Working")
+        AgentDotState.Error -> tr("出错", "Error")
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
+                        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .testTag("model_menu_chip")
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(dotColor.copy(alpha = 0.18f))
-            )
-            StatusDot(tone, size = 8.dp, pulsing = pulsing)
-        }
-        Spacer(Modifier.width(8.dp))
+        DshnStatusDot(state = dotState, dotSize = 8.dp, stateLabel = dotStateDesc)
+        Spacer(Modifier.width(6.dp))
         Text(
             label,
             style = MaterialTheme.typography.titleMedium,
@@ -475,9 +487,11 @@ private fun ModelPillTrigger(
         if (chevron && onClick != null) {
             Spacer(Modifier.width(2.dp))
             Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRot },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

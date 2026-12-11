@@ -80,9 +80,13 @@ import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiPendingUpload
 import dev.dshn.app.runtime.VoiceUiState
+import dev.dshn.core.ui.DshnLight
+import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusDot
+import dev.dshn.core.ui.components.DshnSendButton
+import dev.dshn.core.ui.components.SendButtonMode
 import dev.dshn.core.ui.tr
 import java.util.Locale
 
@@ -284,11 +288,18 @@ internal fun Composer(
                             StatusDot(PillTone.ERROR, size = 8.dp, pulsing = true)
                             val secs = (voiceState.durationMs / 1000L).toInt()
                             val timeStr = String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
-                            Text(
-                                tr("正在录音 $timeStr", "Recording $timeStr"),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    tr("正在录音", "Recording"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.alignByBaseline()
+                                )
+                                Text(
+                                    timeStr,
+                                    style = DshnType.NumberMedium,
+                                    modifier = Modifier.alignByBaseline()
+                                )
+                            }
                             // Simple live amplitude bar
                             val barWidth = (16f + voiceState.amplitude * 44f).dp
                             Box(
@@ -313,7 +324,7 @@ internal fun Composer(
                                     else onStopVoiceAndTranscribe()
                                 },
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = DshnLight.colors.brandText,
                                 modifier = Modifier
                                     .size(32.dp)
                                     .testTag("chat_voice_finish_button")
@@ -322,7 +333,7 @@ internal fun Composer(
                                     Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = tr("完成转写", "Finish & transcribe"),
-                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        tint = if (semantic.isDark) MaterialTheme.colorScheme.onPrimary else Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -478,63 +489,41 @@ internal fun Composer(
                         onStartSystemDictation = onStartSystemDictation,
                         onStopSpeaking = onStopSpeaking
                     )
-                    val recording = voiceState.recording
-                    Surface(
-                        onClick = {
-                            when {
-                                !recording -> onStartVoiceRecording()
-                                // System dictation has its own recognizer; the cloud stop path is a no-op for it.
-                                voiceState.activeEngine == AsrEngine.SYSTEM -> onFinishSystemDictation()
-                                else -> onStopVoiceAndTranscribe()
-                            }
-                        },
-                        enabled = enabled && !voiceState.transcribing,
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("chat_voice_input_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (recording) {
-                                // Same visual size as the other toolbar icons, not a bigger blob.
-                                Box(
-                                    Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.error)
-                                )
-                            }
-                            Icon(
-                                if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                contentDescription = if (recording) tr("停止录音", "Stop recording") else tr("语音输入", "Voice input"),
-                                tint = if (recording) MaterialTheme.colorScheme.onError
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(if (recording) 16.dp else 20.dp)
-                            )
-                        }
-                    }
                     Spacer(Modifier.width(4.dp))
                 }
-                val sendEnabled = streaming || canSend
-                Surface(
-                    onClick = { if (streaming) onStop() else if (canSend) onSend() },
-                    enabled = sendEnabled,
-                    shape = CircleShape,
-                    color = if (sendEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag(if (streaming) "chat_stop_button" else "chat_send_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (streaming) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                            contentDescription = if (streaming) tr("停止", "Stop") else tr("发送", "Send"),
-                            tint = if (sendEnabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
+                val hasDraftOrAttachments = value.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()
+                val buttonMode = when {
+                    streaming -> SendButtonMode.Stop
+                    !readOnly && voiceState.recording -> SendButtonMode.Recording
+                    hasDraftOrAttachments || readOnly -> SendButtonMode.Send
+                    else -> SendButtonMode.Mic
                 }
+                val buttonEnabled = when (buttonMode) {
+                    SendButtonMode.Stop -> true
+                    SendButtonMode.Send -> canSend
+                    SendButtonMode.Mic, SendButtonMode.Recording -> enabled && !voiceState.transcribing
+                }
+                val buttonTag = when (buttonMode) {
+                    SendButtonMode.Stop -> "chat_stop_button"
+                    SendButtonMode.Send -> "chat_send_button"
+                    SendButtonMode.Mic, SendButtonMode.Recording -> "chat_voice_input_button"
+                }
+                DshnSendButton(
+                    mode = buttonMode,
+                    enabled = buttonEnabled,
+                    onClick = {
+                        when (buttonMode) {
+                            SendButtonMode.Stop -> onStop()
+                            SendButtonMode.Send -> if (canSend) onSend()
+                            SendButtonMode.Mic -> onStartVoiceRecording()
+                            SendButtonMode.Recording -> {
+                                if (voiceState.activeEngine == AsrEngine.SYSTEM) onFinishSystemDictation()
+                                else onStopVoiceAndTranscribe()
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag(buttonTag)
+                )
             }
         }
     }

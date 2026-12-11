@@ -23,7 +23,10 @@ data class UiToolCall(
     val inputSummary: String = "",
     val outputSummary: String = "",
     val isError: Boolean = false,
-    val outcomeUnknown: Boolean = false
+    val outcomeUnknown: Boolean = false,
+    val kind: String? = null,
+    val startedAtMs: Long = 0L,
+    val finishedAtMs: Long = 0L
 )
 
 data class UiChatMessage(
@@ -35,7 +38,9 @@ data class UiChatMessage(
     val tools: List<UiToolCall> = emptyList(),
     val isStreaming: Boolean = false,
     val isUnknownOutcomeBanner: Boolean = false,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val thinkingStartedAtMs: Long = 0L,
+    val thinkingFinishedAtMs: Long = 0L
 )
 
 data class PendingAcpPermissionUi(
@@ -49,5 +54,7 @@ data class PendingAcpPermissionUi(
     val commandOrTarget: String = "",
     val requestedSandboxMode: String? = null,
     val justification: String? = null,
-    val rawInputPreview: String = ""
+    val rawInputPreview: String = "",
+    val toolKind: String? = null,
+    val rawCommand: String? = null
 )

@@ -34,6 +34,7 @@ import dev.dshn.app.data.BannerAction
 import dev.dshn.app.navigation.DshnNavHost
 import dev.dshn.core.ui.DshnTheme
 import dev.dshn.core.ui.LocalIsZh
+import dev.dshn.core.ui.motion.ProvideDshnMotion
 import dev.dshn.core.ui.resolveIsDarkTheme
 import dev.dshn.feature.bridge.DeviceBridgeConfirmDialog
 import dev.dshn.feature.chat.AcpPermissionDialog
@@ -85,7 +86,8 @@ class MainActivity : ComponentActivity() {
             }
 
             DshnTheme(themeMode = settings.themeMode, localeMode = settings.localeMode) {
-                val isZh = LocalIsZh.current
+                ProvideDshnMotion {
+                    val isZh = LocalIsZh.current
 
                 LaunchedEffect(banner?.id) {
                     val b = banner ?: return@LaunchedEffect
@@ -162,6 +164,7 @@ class MainActivity : ComponentActivity() {
                         onSubmit = { answers -> appVm.replyUserQuestion(answers, cancelled = false) },
                         onCancel = { appVm.replyUserQuestion(emptyList(), cancelled = true) }
                     )
+                }
                 }
             }
         }
