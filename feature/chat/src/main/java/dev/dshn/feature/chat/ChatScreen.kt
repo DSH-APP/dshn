@@ -125,7 +125,6 @@ fun ChatScreen(
     var scrollToBottomNonce by remember { mutableIntStateOf(0) }
     var pendingVoiceAction by remember { mutableStateOf<String?>(null) }
     var lastAutoReadMsgId by remember { mutableStateOf<String?>(null) }
-    var showAttachSheet by remember { mutableStateOf(false) }
     // Saveable: the camera app often runs while our activity is recreated, and the photo must still attach.
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -437,7 +436,9 @@ fun ChatScreen(
                     pendingFiles = pendingFiles,
                     attachingFile = attachingFile,
                     voiceState = voiceState,
-                    onOpenAttachSheet = { showAttachSheet = true },
+                    onPickAlbum = { vm.whenImageInputAllowed { launchAlbumPicker() } },
+                    onPickCamera = { vm.whenImageInputAllowed { launchCameraCapture() } },
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
                     onRemoveImage = { vm.removePendingImage(it) },
                     onRemoveFile = { vm.removePendingFile(it) },
                     onStartVoiceRecording = { requestVoiceWithPermission("cloud") },
@@ -488,15 +489,6 @@ fun ChatScreen(
                 )
             }
         }
-    }
-
-    if (showAttachSheet) {
-        AttachSheet(
-            onDismiss = { showAttachSheet = false },
-            onPickAlbum = { showAttachSheet = false; vm.whenImageInputAllowed { launchAlbumPicker() } },
-            onPickCamera = { showAttachSheet = false; vm.whenImageInputAllowed { launchCameraCapture() } },
-            onPickFile = { showAttachSheet = false; filePicker.launch(arrayOf("*/*")) }
-        )
     }
 
     if (showDirDialog) {

@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -63,6 +64,13 @@ data class MotionTiming(val reduce: Boolean = false, val timeScale: Float = 1f) 
     /** Spring for decorative motion, stretched by slow motion; a snap when reduced. */
     fun <T> spring(spring: DshnSpring, visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
         if (reduce) snap() else spring.spec(timeScale, visibilityThreshold)
+
+    /**
+     * Spring for unit-range Float values (scale, alpha, 0..1 progress) with a 120 Hz-calibrated
+     * [DshnMotion.UnitFloatVisibilityThreshold] so the tail settles smoothly without snapping.
+     */
+    fun unitSpring(spring: DshnSpring): FiniteAnimationSpec<Float> =
+        spring(spring, DshnMotion.UnitFloatVisibilityThreshold)
 
     /** Start delay of item [index] in a staggered list; zero when reduced. */
     fun staggerDelay(index: Int): Int = anim(DshnMotion.staggerDelay(index))
@@ -116,9 +124,17 @@ fun ProvideDshnMotion(
     content: @Composable () -> Unit
 ) {
     val systemEnabled = rememberSystemAnimationsEnabled()
+    val displayRefresh = rememberDisplayRefreshInfo()
+    val view = LocalView.current
+    val highFrameRateController = remember(view) { HighFrameRateVoteController(view) }
+    DisposableEffect(highFrameRateController) {
+        onDispose { highFrameRateController.reset() }
+    }
     CompositionLocalProvider(
         LocalReduceMotion provides (reduceMotion || !systemEnabled),
         LocalMotionTimeScale provides timeScale.coerceIn(0.25f, 10f),
+        LocalDisplayRefreshInfo provides displayRefresh,
+        LocalHighFrameRateController provides highFrameRateController,
         content = content
     )
 }

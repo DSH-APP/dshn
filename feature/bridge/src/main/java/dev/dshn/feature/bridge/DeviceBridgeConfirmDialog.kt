@@ -36,6 +36,7 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @Composable
 internal fun bridgeCapabilityGroupLabel(group: String): String = when (group) {
@@ -86,7 +87,7 @@ fun DeviceBridgeConfirmDialog(
                 if (req.detail.isNotBlank()) {
                     Surface(
                         color = semantic.codeBg,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = DshnShape.S,
                         border = BorderStroke(1.dp, semantic.cardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {

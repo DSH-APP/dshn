@@ -66,6 +66,8 @@ import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnType
 
 @Composable
 fun TerminalScreen(
@@ -177,7 +179,7 @@ private fun TerminalOutputViewport(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         color = semantic.terminalBg,
         border = if (isRoot) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error) else null
     ) {
@@ -219,9 +221,7 @@ private fun TerminalOutputViewport(
                 Text(
                     text = tr("Shell 已启动，输入命令试试…", "Shell is running. Type a command…"),
                     color = semantic.terminalFg,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
+                    style = DshnType.CodeSmall
                 )
             }
         } else {
@@ -238,9 +238,7 @@ private fun TerminalOutputViewport(
                         Text(
                             text = line.ifEmpty { " " },
                             color = semantic.terminalFg,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
+                            style = DshnType.CodeSmall
                         )
                     }
                 }
@@ -344,7 +342,7 @@ private fun TerminalInputDock(
                         }
                     },
                     enabled = running,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = DshnShape.M,
                     placeholder = { Text(tr("实时按键模式（适合 vim）", "Live keys (good for vim)")) },
                     singleLine = true,
                     modifier = Modifier
@@ -363,7 +361,7 @@ private fun TerminalInputDock(
                     value = lineDraft,
                     onValueChange = { lineDraft = it },
                     enabled = running,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = DshnShape.M,
                     placeholder = { Text(tr("输入一行命令后回车", "Type a command, then Enter")) },
                     singleLine = true,
                     modifier = Modifier
@@ -401,7 +399,7 @@ private fun ExtraKeyButton(label: String, highlighted: Boolean = false, onClick:
     val semantic = LocalDshnColors.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = DshnShape.S,
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (highlighted) MaterialTheme.colorScheme.primary else semantic.cardBorder)
     ) {
@@ -410,9 +408,7 @@ private fun ExtraKeyButton(label: String, highlighted: Boolean = false, onClick:
             modifier = Modifier
                 .background(Color.Transparent)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium
+            style = DshnType.CodeSmall.copy(fontWeight = FontWeight.Medium)
         )
     }
 }

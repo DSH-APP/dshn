@@ -31,6 +31,8 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnType
 
 @Composable
 fun DiagnosticsScreen(
@@ -93,7 +95,7 @@ fun DiagnosticsScreen(
                     modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
                 )
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = DshnShape.M,
                     color = semantic.terminalBg,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -103,9 +105,7 @@ fun DiagnosticsScreen(
                         Text(
                             if (logs.isEmpty()) tr("暂无日志", "No logs yet") else logs.takeLast(150).joinToString("\n"),
                             color = semantic.terminalFg,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
+                            style = DshnType.CodeSmall,
                             modifier = Modifier.padding(12.dp)
                         )
                     }

@@ -27,6 +27,7 @@ import dev.dshn.core.ui.PermissionTierCards
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @Composable
 fun PermissionSettingsScreen(
@@ -91,7 +92,7 @@ fun PermissionSettingsScreen(
                             label = { Text(tr("新对话的默认目录（容器内）", "Default folder for new chats (container)")) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -101,7 +102,7 @@ fun PermissionSettingsScreen(
                             placeholder = { Text(tr("留空表示不映射", "Leave empty for none")) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.align(Alignment.End)) {

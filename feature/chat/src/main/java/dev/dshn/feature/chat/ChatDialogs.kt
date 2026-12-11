@@ -47,6 +47,7 @@ import dev.dshn.core.ui.components.ApprovalMoreOption
 import dev.dshn.core.ui.components.ApprovalRiskClassifier
 import dev.dshn.core.ui.components.DshnApprovalSheet
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @Composable
 private fun permissionOptionLabel(kind: String?, fallback: String): String = when (kind) {
@@ -219,7 +220,7 @@ fun UserQuestionDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(DshnShape.S)
                                     .clickable {
                                         selections[q.id] = if (q.multiSelect) {
                                             if (opt.label in cur) cur - opt.label else cur + opt.label

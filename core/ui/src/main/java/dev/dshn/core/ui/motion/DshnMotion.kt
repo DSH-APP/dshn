@@ -120,6 +120,13 @@ object DshnMotion {
     const val PressScale = 0.92f
     const val PressScaleLarge = 0.98f
 
+    /**
+     * Visibility threshold for unit-range float springs (scale, alpha, 0..1 fraction).
+     * Compose's default 0.01f stops a 0.98 → 1.00 press spring halfway through, which is visibly
+     * abrupt on 120 Hz displays; 0.0005f lets the tail settle cleanly across every frame.
+     */
+    const val UnitFloatVisibilityThreshold = 0.0005f
+
     /** New content rises this far (dp) while fading in. */
     const val RiseOffsetDp = 14f
 }

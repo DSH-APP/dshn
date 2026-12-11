@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 /**
  * Attach picker: a Material3 bottom sheet offering 相册 / 相机 / 文件 as three equal rounded tiles,
@@ -110,7 +111,7 @@ private fun AttachTile(
     val semantic = LocalDshnColors.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = modifier

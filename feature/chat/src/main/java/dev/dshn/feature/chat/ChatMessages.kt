@@ -1,6 +1,8 @@
 package dev.dshn.feature.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -11,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,6 +106,7 @@ import dev.dshn.core.ui.components.TaskRailStep
 import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.motion.rememberHaptics
 import dev.dshn.core.ui.motion.riseIn
 import dev.dshn.core.ui.tr
@@ -110,6 +114,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlin.random.Random
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnRadius
 
 private data class Suggestion(val icon: ImageVector, val title: String, val subtitle: String, val prompt: String)
 
@@ -238,7 +244,7 @@ private fun SuggestionPill(s: Suggestion, enabled: Boolean, modifier: Modifier =
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(999.dp),
+        shape = DshnShape.Full,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = modifier.heightIn(min = 48.dp)
@@ -384,7 +390,7 @@ internal fun MessageList(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            items(messages, key = { it.id }) { msg ->
+            items(messages, key = { it.id }, contentType = { it.role }) { msg ->
                 val shouldRise = remember(sessionId, msg.id) { tracker.consumeShouldRise(msg.id) }
                 val itemModifier = Modifier
                     .animateItem(
@@ -420,20 +426,33 @@ internal fun MessageList(
 
         AnimatedVisibility(
             visible = !atBottom,
-            enter = fadeIn() + scaleIn(),
-            exit = fadeOut() + scaleOut(),
+            enter = if (timing.reduce) {
+                fadeIn(tween(timing.reducedFade(), easing = LinearEasing))
+            } else {
+                fadeIn(timing.tween(DshnMotion.Short, DshnMotion.Enter)) +
+                    scaleIn(timing.unitSpring(DshnMotion.Bouncy), initialScale = 0.84f)
+            },
+            exit = if (timing.reduce) {
+                fadeOut(tween(timing.reducedFade(), easing = LinearEasing))
+            } else {
+                fadeOut(timing.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit)) +
+                    scaleOut(timing.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit), targetScale = 0.88f)
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 10.dp)
         ) {
+            val fabInteraction = remember { MutableInteractionSource() }
             SmallFloatingActionButton(
                 onClick = {
                     follow = true
                     scope.launch { listState.animateScrollToItem(lastIndex.coerceAtLeast(0), scrollOffset = 100_000) }
                 },
+                interactionSource = fabInteraction,
                 shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.pressFeedback(interactionSource = fabInteraction, pressedScale = DshnMotion.PressScale)
             ) {
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("回到底部", "Scroll to bottom"))
             }
@@ -456,7 +475,7 @@ private fun UserMessage(
         Box(Modifier.fillMaxWidth(0.86f), contentAlignment = Alignment.CenterEnd) {
             Surface(
                 color = semantic.userBubble,
-                shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                shape = RoundedCornerShape(DshnRadius.L, DshnRadius.L, DshnRadius.XS, DshnRadius.L),
                 modifier = Modifier.combinedClickable(
                     onClick = {},
                     onLongClick = {
@@ -744,13 +763,13 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(136.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(DshnShape.M)
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .size(136.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(DshnShape.M)
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
@@ -803,7 +822,7 @@ private fun SystemNotice(msg: UiChatMessage, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
             color = if (error) MaterialTheme.colorScheme.errorContainer else semantic.subtleBg,
-            shape = RoundedCornerShape(12.dp)
+            shape = DshnShape.S
         ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
                 Icon(

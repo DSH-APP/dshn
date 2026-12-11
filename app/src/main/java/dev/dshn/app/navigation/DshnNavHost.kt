@@ -1,5 +1,7 @@
 package dev.dshn.app.navigation
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -11,6 +13,8 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import dev.dshn.app.di.AppContainer
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.feature.bridge.DeviceBridgeRoute
 import dev.dshn.feature.bridge.DeviceLabRoute
 import dev.dshn.feature.bridge.deviceBridgeScreens
@@ -36,14 +40,47 @@ fun DshnNavHost(
     onComposerHeight: (Dp) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val timing = currentMotionTiming()
+    val enterMs = timing.anim(DshnMotion.Long)
+    val exitMs = timing.anim(DshnMotion.exitOf(DshnMotion.Long))
+    val reducedFadeMs = timing.reducedFade()
+
     NavHost(
         navController = navController,
         startDestination = startDestination,
         modifier = modifier,
-        enterTransition = { slideInHorizontally { w -> w / 5 } + fadeIn() },
-        exitTransition = { slideOutHorizontally { w -> -w / 8 } + fadeOut() },
-        popEnterTransition = { slideInHorizontally { w -> -w / 5 } + fadeIn() },
-        popExitTransition = { slideOutHorizontally { w -> w / 5 } + fadeOut() }
+        enterTransition = {
+            if (timing.reduce) {
+                fadeIn(tween(reducedFadeMs, easing = LinearEasing))
+            } else {
+                slideInHorizontally(tween(enterMs, easing = DshnMotion.Enter)) { w -> w / 5 } +
+                    fadeIn(tween(enterMs, easing = DshnMotion.Enter))
+            }
+        },
+        exitTransition = {
+            if (timing.reduce) {
+                fadeOut(tween(reducedFadeMs, easing = LinearEasing))
+            } else {
+                slideOutHorizontally(tween(exitMs, easing = DshnMotion.Exit)) { w -> -w / 5 } +
+                    fadeOut(tween(exitMs, easing = DshnMotion.Exit))
+            }
+        },
+        popEnterTransition = {
+            if (timing.reduce) {
+                fadeIn(tween(reducedFadeMs, easing = LinearEasing))
+            } else {
+                slideInHorizontally(tween(enterMs, easing = DshnMotion.Enter)) { w -> -w / 5 } +
+                    fadeIn(tween(enterMs, easing = DshnMotion.Enter))
+            }
+        },
+        popExitTransition = {
+            if (timing.reduce) {
+                fadeOut(tween(reducedFadeMs, easing = LinearEasing))
+            } else {
+                slideOutHorizontally(tween(exitMs, easing = DshnMotion.Exit)) { w -> w / 5 } +
+                    fadeOut(tween(exitMs, easing = DshnMotion.Exit))
+            }
+        }
     ) {
         setupScreen(
             factory = appContainer.setupViewModelFactory,

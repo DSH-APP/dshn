@@ -302,8 +302,8 @@ fun MarkdownText(
                         annotated,
                         style = when (block.level) {
                             1 -> MaterialTheme.typography.titleLarge
-                            2 -> MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp)
-                            else -> MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp)
+                            2 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
                         },
                         color = color,
                         modifier = Modifier.padding(top = 4.dp)
@@ -354,7 +354,7 @@ fun MarkdownText(
 fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
     val semantic = LocalDshnColors.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = DshnShape.M,
         color = semantic.codeBg,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = Modifier.fillMaxWidth()
@@ -389,9 +389,7 @@ fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
             ) {
                 Text(
                     code,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    style = DshnType.CodeSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     softWrap = false
                 )
@@ -413,7 +411,7 @@ private fun MarkdownTable(table: MdBlock.Table, codeBg: Color, linkColor: Color)
     }
     val totalWidth = remember(widths) { widths.fold(0.dp) { acc, w -> acc + w } }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = DshnShape.S,
         border = BorderStroke(1.dp, semantic.cardBorder),
         color = MaterialTheme.colorScheme.surface
     ) {

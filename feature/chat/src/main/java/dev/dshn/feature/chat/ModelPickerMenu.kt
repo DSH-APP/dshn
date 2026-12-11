@@ -61,11 +61,13 @@ import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnStatusDot
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 /**
  * Sets one ACP config option. [onResult] receives the complete option list after the change,
@@ -543,11 +545,21 @@ internal fun OptionMenuChip(opt: AcpConfigOption, onSetOption: SetConfigOption) 
 @Composable
 private fun MenuChip(icon: ImageVector, label: String, expanded: Boolean, tag: String, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "menuChipChevron"
+    )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        interactionSource = interactionSource,
+        shape = DshnShape.Full,
         color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else semantic.subtleBg,
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale)
+            .testTag(tag)
     ) {
         Row(
             modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -563,9 +575,11 @@ private fun MenuChip(icon: ImageVector, label: String, expanded: Boolean, tag: S
                 modifier = Modifier.widthIn(min = 72.dp, max = 200.dp)
             )
             Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronRot },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -577,12 +591,14 @@ private fun MenuPopup(expanded: Boolean, onDismiss: () -> Unit, content: @Compos
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         containerColor = MaterialTheme.colorScheme.surface,
         shadowElevation = 8.dp,
         border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder)
     ) {
-        content()
+        DshnAnchoredMenuReveal(pivotX = 0.5f, pivotY = 0f) {
+            content()
+        }
     }
 }
 
@@ -733,7 +749,7 @@ private fun ChoiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DshnShape.S)
             .then(if (selected) Modifier.background(semantic.subtleBg) else Modifier)
             .clickable(enabled = enabled, onClick = onClick)
             .heightIn(min = 48.dp)

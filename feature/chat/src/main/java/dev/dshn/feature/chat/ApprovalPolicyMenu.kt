@@ -1,8 +1,10 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -47,7 +50,13 @@ import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 internal fun approvalChipLabel(
     policy: AcpApprovalPolicy,
@@ -100,12 +109,23 @@ internal fun ApprovalPolicyMenuChip(
     }
     val label = approvalChipLabel(policy, sessionApprovals, isZh)
 
+    val timing = currentMotionTiming()
+    val chipInteraction = remember { MutableInteractionSource() }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "approvalChipChevron"
+    )
+
     Box {
         Surface(
             onClick = { expanded = true },
-            shape = RoundedCornerShape(999.dp),
+            interactionSource = chipInteraction,
+            shape = DshnShape.Full,
             color = chipBg,
-            modifier = Modifier.testTag("approval_policy_menu_chip")
+            modifier = Modifier
+                .pressFeedback(interactionSource = chipInteraction, pressedScale = DshnMotion.PressScale)
+                .testTag("approval_policy_menu_chip")
         ) {
             Row(
                 modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -121,9 +141,11 @@ internal fun ApprovalPolicyMenuChip(
                     modifier = Modifier.widthIn(max = 140.dp)
                 )
                 Icon(
-                    if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = chevronRot },
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -132,11 +154,12 @@ internal fun ApprovalPolicyMenuChip(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(16.dp),
+            shape = DshnShape.M,
             containerColor = MaterialTheme.colorScheme.surface,
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, semantic.cardBorder)
         ) {
+            DshnAnchoredMenuReveal(pivotX = 0.2f, pivotY = 1f) {
             Column(Modifier.width(menuWidth).padding(vertical = 6.dp)) {
                 if (sessionAttached) {
                     ApprovalMenuHeader(tr("当前对话", "This chat"))
@@ -146,7 +169,7 @@ internal fun ApprovalPolicyMenuChip(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp, vertical = 1.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(DshnShape.S)
                             .clickable {
                                 onToggleSessionTrustAll(!effectiveSessionTrusted)
                                 expanded = false
@@ -169,7 +192,7 @@ internal fun ApprovalPolicyMenuChip(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Switch(
+                        DshnSwitch(
                             checked = effectiveSessionTrusted,
                             onCheckedChange = { checked ->
                                 onToggleSessionTrustAll(checked)
@@ -183,7 +206,7 @@ internal fun ApprovalPolicyMenuChip(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(DshnShape.S)
                                     .clickable { onRevokeTool(tool) }
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -210,7 +233,7 @@ internal fun ApprovalPolicyMenuChip(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(DshnShape.S)
                                     .clickable {
                                         onClearSessionApprovals()
                                         expanded = false
@@ -262,6 +285,7 @@ internal fun ApprovalPolicyMenuChip(
                     }
                 )
             }
+            }
         }
     }
 }
@@ -292,7 +316,7 @@ private fun ApprovalPolicyChoiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DshnShape.S)
             .then(if (selected) Modifier.background(semantic.subtleBg) else Modifier)
             .clickable(onClick = onClick)
             .heightIn(min = 48.dp)

@@ -65,9 +65,10 @@ import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -133,6 +134,7 @@ fun DshnHoldToConfirmButton(
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var armTimerJob by remember { mutableStateOf<Job?>(null) }
 
+    HighFrameRateEffect(active = enabled && !confirmed && (holding || !armed))
     val hintBreath = remember { mutableFloatStateOf(0.5f) }
     LaunchedEffect(enabled, confirmed, holding, armed, timing) {
         if (!enabled || confirmed || holding || armed || timing.reduce) {
@@ -140,7 +142,7 @@ fun DshnHoldToConfirmButton(
             return@LaunchedEffect
         }
         val cycle = timing.work(DshnMotion.BreathCycle)
-        loopFrames { now -> hintBreath.floatValue = MotionMath.breathLevel(now, cycle) }
+        loopFramesNanos { now -> hintBreath.floatValue = MotionMath.breathLevelNanos(now, cycle) }
     }
 
     fun finishConfirm() {
@@ -165,7 +167,7 @@ fun DshnHoldToConfirmButton(
         armTimerJob = null
         armed = false
         scope.launch {
-            fillProgress.animateTo(0f, timing.spring(DshnMotion.Gentle))
+            fillProgress.animateTo(0f, timing.unitSpring(DshnMotion.Gentle))
         }
     }
 
@@ -217,7 +219,7 @@ fun DshnHoldToConfirmButton(
         holdJob?.cancel()
         holdJob = null
         scope.launch {
-            fillProgress.animateTo(0f, timing.spring(DshnMotion.Gentle))
+            fillProgress.animateTo(0f, timing.unitSpring(DshnMotion.Gentle))
         }
     }
 

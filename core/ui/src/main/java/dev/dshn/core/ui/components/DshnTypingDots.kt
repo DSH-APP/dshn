@@ -14,8 +14,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
+import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
+
+/**
+ * Sub-millisecond hop curve for one typing dot (UI standard §5.4) so 60 Hz and 120 Hz frames advance
+ * smoothly without integer-millisecond step jitter.
+ */
+internal fun typingDotHopNanos(
+    frameTimeNanos: Long,
+    dotIndex: Int,
+    cycleMillis: Int = DshnMotion.DotsCycle,
+    staggerMillis: Int = DshnMotion.DotsStagger
+): Float {
+    if (cycleMillis <= 0) return 0f
+    val cycleNanos = cycleMillis.toLong() * MotionMath.NANOS_PER_MS_LONG
+    val staggerNanos = staggerMillis.toLong() * MotionMath.NANOS_PER_MS_LONG
+    val shifted = frameTimeNanos - dotIndex.toLong() * staggerNanos
+    val phase = (Math.floorMod(shifted, cycleNanos).toDouble() / cycleNanos.toDouble()).toFloat()
+    if (phase >= 0.6f) return 0f
+    val triangle = if (phase < 0.3f) phase / 0.3f else (0.6f - phase) / 0.3f
+    return DshnMotion.Breath.transform(triangle.coerceIn(0f, 1f))
+}
 
 /**
  * Pure hop curve for one typing dot (UI standard §5.4).
@@ -31,20 +53,19 @@ internal fun typingDotHop(
     dotIndex: Int,
     cycleMillis: Int = DshnMotion.DotsCycle,
     staggerMillis: Int = DshnMotion.DotsStagger
-): Float {
-    if (cycleMillis <= 0) return 0f
-    val shifted = frameTimeMillis - dotIndex.toLong() * staggerMillis.toLong()
-    val phase = Math.floorMod(shifted, cycleMillis.toLong()).toFloat() / cycleMillis
-    if (phase >= 0.6f) return 0f
-    val triangle = if (phase < 0.3f) phase / 0.3f else (0.6f - phase) / 0.3f
-    return DshnMotion.Breath.transform(triangle.coerceIn(0f, 1f))
-}
+): Float = typingDotHopNanos(
+    frameTimeNanos = frameTimeMillis * MotionMath.NANOS_PER_MS_LONG,
+    dotIndex = dotIndex,
+    cycleMillis = cycleMillis,
+    staggerMillis = staggerMillis
+)
 
 /**
  * Beat-synchronized 3-dot typing indicator (UI standard §5.4, §9.4).
  *
- * Drawn on one canvas from a single frame clock so all three dots stay in lockstep with zero per-frame
- * recomposition. Under reduced motion, dots rest calmly on the baseline at 60% alpha with no frame loop.
+ * Drawn on one canvas from a single nanosecond frame clock so all three dots stay in lockstep with zero
+ * per-frame recomposition across 60 Hz and 120 Hz displays. Under reduced motion, dots rest calmly on the
+ * baseline at 60% alpha with no frame loop.
  */
 @Composable
 fun DshnTypingDots(
@@ -55,11 +76,12 @@ fun DshnTypingDots(
     hopHeight: Dp = 4.dp
 ) {
     val timing = currentMotionTiming()
-    val frameMs = remember { mutableLongStateOf(0L) }
+    val frameNanos = remember { mutableLongStateOf(0L) }
 
+    HighFrameRateEffect(active = true)
     LaunchedEffect(timing) {
         if (timing.reduce) return@LaunchedEffect
-        loopFrames { now -> frameMs.longValue = now }
+        loopFramesNanos { now -> frameNanos.longValue = now }
     }
 
     val totalWidth = dotSize * 3 + gap * 2
@@ -77,7 +99,7 @@ fun DshnTypingDots(
                 val baseY = size.height - radius
 
                 onDrawBehind {
-                    val now = frameMs.longValue
+                    val now = frameNanos.longValue
                     for (i in 0 until 3) {
                         val cx = radius + i * stepX
                         if (timing.reduce) {
@@ -88,7 +110,7 @@ fun DshnTypingDots(
                                 alpha = 0.6f
                             )
                         } else {
-                            val hop = typingDotHop(now, i, cycle, stagger)
+                            val hop = typingDotHopNanos(now, i, cycle, stagger)
                             drawCircle(
                                 color = color,
                                 radius = radius,

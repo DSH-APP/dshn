@@ -73,6 +73,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.text.SimpleDateFormat
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -178,7 +179,7 @@ fun DeviceLabScreen(
         ) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = DshnShape.L,
                     color = semantic.heroBg,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -317,7 +318,7 @@ fun DeviceLabScreen(
                     ) { v -> vm.updateSettings { it.copy(requirePerCallConfirmation = v) } }
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = DshnShape.S,
                         color = semantic.subtleBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -415,7 +416,7 @@ fun DeviceLabScreen(
 
                     if (adbPairing.message.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = DshnShape.S,
                             color = when {
                                 adbPairing.isError -> MaterialTheme.colorScheme.errorContainer
                                 adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED -> semantic.successContainer
@@ -545,7 +546,7 @@ fun DeviceLabScreen(
 
                     if (adbProbe.summary.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = DshnShape.S,
                             color = when {
                                 adbProbe.probing -> MaterialTheme.colorScheme.primaryContainer
                                 adbProbe.isError -> MaterialTheme.colorScheme.errorContainer

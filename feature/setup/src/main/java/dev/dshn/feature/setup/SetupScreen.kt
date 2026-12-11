@@ -7,9 +7,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -25,6 +30,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -69,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -96,6 +103,9 @@ import dev.dshn.core.ui.hasNotificationPermission
 import dev.dshn.core.ui.isIgnoringBatteryOptimizations
 import dev.dshn.core.ui.openNotificationSettings
 import dev.dshn.core.ui.openUrl
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.rememberResumeTick
 import dev.dshn.core.ui.requestIgnoreBatteryOptimizations
 import dev.dshn.core.ui.tierLabel
@@ -192,12 +202,23 @@ fun SetupScreen(
                 }
             }
 
+            val timing = currentMotionTiming()
             AnimatedContent(
                 targetState = stepIndex,
                 transitionSpec = {
                     val forward = targetState > initialState
-                    (slideInHorizontally { w -> if (forward) w / 4 else -w / 4 } + fadeIn()) togetherWith
-                        (slideOutHorizontally { w -> if (forward) -w / 4 else w / 4 } + fadeOut())
+                    if (timing.reduce) {
+                        val fadeMs = timing.reducedFade()
+                        fadeIn(tween(fadeMs, easing = LinearEasing)) togetherWith
+                            fadeOut(tween(fadeMs, easing = LinearEasing))
+                    } else {
+                        val enterMs = timing.anim(DshnMotion.Long)
+                        val exitMs = timing.anim(DshnMotion.exitOf(DshnMotion.Long))
+                        (slideInHorizontally(tween(enterMs, easing = DshnMotion.Enter)) { w -> if (forward) w / 5 else -w / 5 } +
+                            fadeIn(tween(enterMs, easing = DshnMotion.Enter))) togetherWith
+                            (slideOutHorizontally(tween(exitMs, easing = DshnMotion.Exit)) { w -> if (forward) -w / 5 else w / 5 } +
+                                fadeOut(tween(exitMs, easing = DshnMotion.Exit)))
+                    }
                 },
                 modifier = Modifier.weight(1f),
                 label = "setupStep"
@@ -288,19 +309,24 @@ private fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .testTag(tag)
     ) { Text(text, style = MaterialTheme.typography.titleSmall) }
 }
 
 @Composable
 private fun StepDots(current: Int, total: Int) {
+    val timing = currentMotionTiming()
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         for (i in 0 until total) {
-            val w by animateDpAsState(if (i == current) 22.dp else 7.dp, label = "dot$i")
+            val w by animateDpAsState(
+                targetValue = if (i == current) 22.dp else 7.dp,
+                animationSpec = timing.spring(DshnMotion.Snappy),
+                label = "dot$i"
+            )
             Box(
                 Modifier
                     .height(7.dp)
@@ -327,7 +353,7 @@ private fun StepHeader(title: String, subtitle: String) {
 @Composable
 private fun FeatureRow(icon: ImageVector, title: String, text: String) {
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(vertical = 8.dp)) {
-        Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(44.dp)) {
+        Surface(shape = DshnShape.M, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(44.dp)) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             }
@@ -343,7 +369,7 @@ private fun FeatureRow(icon: ImageVector, title: String, text: String) {
 @Composable
 private fun ColumnScope.WelcomeStep() {
     Spacer(Modifier.height(28.dp))
-    BrandMark(size = 84.dp, modifier = Modifier.align(Alignment.CenterHorizontally))
+    BrandMark(size = 84.dp, animated = true, modifier = Modifier.align(Alignment.CenterHorizontally))
     Spacer(Modifier.height(22.dp))
     Text(
         tr("欢迎使用 DSHN", "Welcome to DSHN"),
@@ -420,7 +446,7 @@ private fun EnvironmentStep(vm: SetupViewModel) {
         assetBundleHash = manifest.assetBundleHash
     )
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = DshnShape.L,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
         modifier = Modifier.fillMaxWidth()
@@ -436,7 +462,7 @@ private fun EnvironmentStep(vm: SetupViewModel) {
     if (!manifest.rootfsReady && bundled != null && !install.inProgress) {
         Button(
             onClick = { vm.installBundledEnvironment(reinstall = false) },
-            shape = RoundedCornerShape(14.dp),
+            shape = DshnShape.M,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("setup_install_bundled_button")
@@ -478,11 +504,35 @@ private fun EnvironmentStep(vm: SetupViewModel) {
             tone = PillTone.WARNING
         )
         Spacer(Modifier.height(8.dp))
+        val guideTiming = currentMotionTiming()
+        val guideChevronRot by animateFloatAsState(
+            targetValue = if (showGuide) 180f else 0f,
+            animationSpec = guideTiming.spring(DshnMotion.Snappy),
+            label = "setupGuideChevron"
+        )
         TextButton(onClick = { showGuide = !showGuide }) {
             Text(if (showGuide) tr("收起准备步骤", "Hide steps") else tr("查看准备步骤", "Show steps"))
-            Icon(if (showGuide) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null)
+            Icon(
+                Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.graphicsLayer { rotationZ = guideChevronRot }
+            )
         }
-        AnimatedVisibility(visible = showGuide) {
+        AnimatedVisibility(
+            visible = showGuide,
+            enter = if (guideTiming.reduce) {
+                fadeIn(tween(guideTiming.reducedFade(), easing = LinearEasing))
+            } else {
+                expandVertically(guideTiming.spring(DshnMotion.Gentle)) +
+                    fadeIn(guideTiming.tween(DshnMotion.Short, DshnMotion.Enter))
+            },
+            exit = if (guideTiming.reduce) {
+                fadeOut(tween(guideTiming.reducedFade(), easing = LinearEasing))
+            } else {
+                shrinkVertically(guideTiming.tween(DshnMotion.exitOf(DshnMotion.Medium), DshnMotion.Exit)) +
+                    fadeOut(guideTiming.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit))
+            }
+        ) {
             RootfsPrepGuide(
                 targetDshVersion = EnvManager.TARGET_DSH_VERSION,
                 requiredAllowScripts = EnvManager.REQUIRED_ALLOW_SCRIPTS,

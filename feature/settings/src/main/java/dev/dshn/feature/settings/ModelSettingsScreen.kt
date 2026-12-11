@@ -58,6 +58,7 @@ import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.openUrl
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -344,7 +345,7 @@ fun ModelSettingsScreen(
                             label = { Text(tr("官方 API 地址（DEEPSEEK_BASE_URL）", "Official API base URL (DEEPSEEK_BASE_URL)")) },
                             placeholder = { Text("https://api.deepseek.com") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -352,7 +353,7 @@ fun ModelSettingsScreen(
                             onValueChange = { searchUrl = it },
                             label = { Text(tr("搜索网关地址（可选）", "Search gateway URL (optional)")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(tr("联网搜索方式", "Web search provider"), style = MaterialTheme.typography.labelLarge)

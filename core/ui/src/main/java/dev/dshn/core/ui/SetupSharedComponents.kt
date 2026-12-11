@@ -52,6 +52,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.PermissionTier
+import dev.dshn.core.ui.components.DshnSecretField
+import dev.dshn.core.ui.components.DshnSelfCheckItem
+import dev.dshn.core.ui.components.DshnSelfCheckRow
+import dev.dshn.core.ui.components.DshnSetupProgress
+import dev.dshn.core.ui.components.SelfCheckStatus
+import java.util.Locale
 
 data class EnvCheckUi(
     val title: String,
@@ -120,112 +126,52 @@ fun BundledEnvProgressCard(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalDshnColors.current
-    val pct = (fraction * 100f).toInt().coerceIn(0, 100)
     val doneMb = bytesDone / (1024f * 1024f)
     val totalMb = totalBytes / (1024f * 1024f)
     val stageText = tr(stageLabelZh, stageLabelEn).ifBlank {
         tr("正在解压内置运行环境…", "Unpacking bundled runtime…")
     }
+    val detailLine = buildString {
+        if (stageCount > 0) append("$stageIndex/$stageCount · ")
+        append(stageText)
+        if (totalBytes > 1024L * 1024L) {
+            append(" · ")
+            append(String.format(Locale.US, "%.0f / %.0f MB", doneMb, totalMb))
+        }
+    }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = DshnShape.L,
         color = semantic.heroBg,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.2.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    tr("正在初始化内置环境", "Initializing bundled runtime"),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    "$pct%",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            if (totalBytes > 0L) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    buildString {
-                        if (stageCount > 0) append("$stageIndex/$stageCount · ")
-                        append(stageText)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                if (totalBytes > 1024L * 1024L) {
-                    Text(
-                        String.format("%.0f / %.0f MB", doneMb, totalMb),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-            }
-        }
+        DshnSetupProgress(
+            title = tr("正在初始化内置环境", "Initializing bundled runtime"),
+            fraction = fraction,
+            detail = detailLine,
+            indeterminate = totalBytes <= 0L,
+            modifier = Modifier.padding(DshnSpace.X4)
+        )
     }
 }
 
 @Composable
 fun CheckRow(c: EnvCheckUi, checking: Boolean, multilineDetail: Boolean = false) {
-    val semantic = LocalDshnColors.current
-    val stackDetail = multilineDetail || c.detail.length > 28 || c.detail.contains('\n')
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = if (stackDetail) Alignment.Top else Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .padding(top = if (stackDetail) 2.dp else 0.dp)
-                .size(22.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                checking -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                c.ok && c.warn -> Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = semantic.warning)
-                c.ok -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success)
-                else -> Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        if (stackDetail) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(c.title, style = MaterialTheme.typography.bodyLarge)
-                if (c.detail.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
-                            c.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            Text(c.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(
-                c.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.padding(start = 8.dp)
-            )
-        }
+    val status = when {
+        checking -> SelfCheckStatus.Running
+        c.ok && c.warn -> SelfCheckStatus.Warn
+        c.ok -> SelfCheckStatus.Passed
+        else -> SelfCheckStatus.Failed
     }
+    DshnSelfCheckRow(
+        item = DshnSelfCheckItem(
+            id = c.title,
+            title = c.title,
+            detail = c.detail,
+            status = status
+        ),
+        multilineDetail = multilineDetail
+    )
 }
 
 /** Step-by-step instructions for pushing the Ubuntu rootfs with a computer (manual bootstrap path). */
@@ -267,33 +213,17 @@ private fun GuideStep(n: Int, text: String) {
 
 @Composable
 fun ApiKeyField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    var reveal by remember { mutableStateOf(false) }
     val trimmed = value.trim()
     val looksOdd = trimmed.isNotEmpty() && !trimmed.startsWith("sk-")
-    OutlinedTextField(
+    DshnSecretField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text("API Key") },
-        placeholder = { Text("sk-…") },
-        singleLine = true,
-        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-        trailingIcon = {
-            IconButton(onClick = { reveal = !reveal }) {
-                Icon(
-                    if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (reveal) tr("隐藏", "Hide") else tr("显示", "Show")
-                )
-            }
-        },
+        label = "API Key",
+        placeholder = "sk-…",
         supportingText = if (looksOdd) {
             { Text(tr("DeepSeek 的 Key 通常以 sk- 开头，请确认是否粘贴正确", "DeepSeek keys usually start with sk-")) }
         } else null,
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("api_key_input")
+        modifier = modifier.testTag("api_key_input")
     )
 }
 
@@ -332,7 +262,7 @@ fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> 
             val accent = if (danger) semantic.warning else MaterialTheme.colorScheme.primary
             Surface(
                 onClick = { onSelect(tier) },
-                shape = RoundedCornerShape(18.dp),
+                shape = DshnShape.L,
                 color = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
                 modifier = Modifier
@@ -413,7 +343,7 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
             val accent = if (isAuto) semantic.warning else MaterialTheme.colorScheme.primary
             Surface(
                 onClick = { onSelect(policy) },
-                shape = RoundedCornerShape(18.dp),
+                shape = DshnShape.L,
                 color = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
                 modifier = Modifier

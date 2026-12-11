@@ -68,9 +68,10 @@ import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.motion.shakeOnce
 import dev.dshn.core.ui.motion.statusLight
@@ -478,7 +479,7 @@ fun DshnToolCallCard(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = elapsedText,
-                            style = DshnType.NumberMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            style = DshnType.NumberSmall,
                             color = cs.onSurfaceVariant,
                             maxLines = 1
                         )
@@ -556,13 +557,14 @@ private fun ToolStatusGlyph(status: DshnToolStatus) {
     val timing = currentMotionTiming()
     val angle = remember { mutableFloatStateOf(0f) }
 
+    HighFrameRateEffect(active = status == DshnToolStatus.Running)
     LaunchedEffect(status, timing) {
         if (status != DshnToolStatus.Running || timing.reduce) return@LaunchedEffect
         val cycle = timing.work(DshnMotion.SpinnerCycle)
         var last = -1L
-        loopFrames { now ->
+        loopFramesNanos { now ->
             if (last >= 0L) {
-                angle.floatValue = MotionMath.advance(angle.floatValue / 360f, now - last, cycle) * 360f
+                angle.floatValue = MotionMath.advanceNanos(angle.floatValue / 360f, now - last, cycle) * 360f
             }
             last = now
         }

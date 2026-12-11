@@ -636,6 +636,10 @@ class SettingsViewModel(
         updateSettings { it.copy(localeMode = mode) }
     }
 
+    fun setReduceMotion(enabled: Boolean) {
+        updateSettings { it.copy(reduceMotion = enabled) }
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         settingsStore.update(transform)
     }

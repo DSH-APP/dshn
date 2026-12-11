@@ -113,7 +113,9 @@ data class AppSettings(
     /** Automatically read assistant replies aloud as they complete. */
     val autoReadAloud: Boolean = false,
     /** Speech-to-text engine preference (AUTO prefers DeepSeek Cloud ASR with system fallback). */
-    val asrMode: AsrMode = AsrMode.AUTO
+    val asrMode: AsrMode = AsrMode.AUTO,
+    /** In-app "reduce motion" preference: stops decorative loops and turns transitions into short fades (§8). */
+    val reduceMotion: Boolean = false
 )
 
 /**

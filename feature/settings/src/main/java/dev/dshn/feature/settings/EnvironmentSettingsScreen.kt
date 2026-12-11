@@ -46,6 +46,9 @@ import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.buildEnvironmentChecks
+import dev.dshn.core.ui.components.DshnSelfCheckItem
+import dev.dshn.core.ui.components.DshnSelfCheckList
+import dev.dshn.core.ui.components.SelfCheckStatus
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -242,10 +245,17 @@ fun EnvironmentSettingsScreen(
                     SettingsGroup(
                         if (report.allPassed) tr("自检全部通过", "Self-test passed") else tr("自检发现问题", "Self-test found issues")
                     ) {
-                        report.checks.forEachIndexed { i, c ->
-                            if (i > 0) SettingsDivider(indent = 52.dp)
-                            CheckRow(EnvCheckUi(c.name, c.detail, c.passed), checking = false, multilineDetail = true)
-                        }
+                        DshnSelfCheckList(
+                            items = report.checks.mapIndexed { idx, c ->
+                                DshnSelfCheckItem(
+                                    id = "env_selftest_${idx}_${c.name}",
+                                    title = c.name,
+                                    detail = c.detail,
+                                    status = if (c.passed) SelfCheckStatus.Passed else SelfCheckStatus.Failed
+                                )
+                            },
+                            multilineDetail = true
+                        )
                     }
                 }
             }

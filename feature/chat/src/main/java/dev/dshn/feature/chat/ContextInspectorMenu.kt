@@ -1,6 +1,13 @@
 package dev.dshn.feature.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -64,10 +72,14 @@ import dev.dshn.core.ui.DshnLight
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnContextRing
 import dev.dshn.core.ui.components.DshnRollingNumber
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.tr
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
 
 internal fun formatCompactTokens(tokens: Long): String = when {
     tokens >= 1_000_000L -> String.format(Locale.US, "%.2fM", tokens / 1_000_000.0)
@@ -116,7 +128,7 @@ internal fun ContextUsageMenuChip(
                 expanded = true
                 onInspect()
             },
-            shape = RoundedCornerShape(999.dp),
+            shape = DshnShape.Full,
             color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
             modifier = Modifier.testTag("context_usage_chip")
         ) {
@@ -143,11 +155,12 @@ internal fun ContextUsageMenuChip(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            shape = RoundedCornerShape(16.dp),
+            shape = DshnShape.M,
             containerColor = MaterialTheme.colorScheme.surface,
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, semantic.cardBorder)
         ) {
+            DshnAnchoredMenuReveal(pivotX = 0.5f, pivotY = 1f) {
             Column(
                 modifier = Modifier
                     .width(popupWidth)
@@ -203,7 +216,7 @@ internal fun ContextUsageMenuChip(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(DshnShape.S)
                             .background(MaterialTheme.colorScheme.errorContainer)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -229,7 +242,7 @@ internal fun ContextUsageMenuChip(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(DshnShape.S)
                         .background(semantic.subtleBg)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -293,6 +306,7 @@ internal fun ContextUsageMenuChip(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -319,7 +333,7 @@ private fun ContextSummaryCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = DshnShape.S,
         color = semantic.subtleBg,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -382,7 +396,7 @@ private fun ContextSummaryCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(DshnShape.Full)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     horizontalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
@@ -478,7 +492,7 @@ private fun InspectorTabChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
+        shape = DshnShape.XS,
         color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
         shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = modifier
@@ -597,8 +611,14 @@ private fun SectionPreviewRow(
     onToggle: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "ctxSectionChevron"
+    )
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = DshnShape.S,
         color = semantic.subtleBg,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -628,13 +648,29 @@ private fun SectionPreviewRow(
                 )
                 Spacer(Modifier.width(2.dp))
                 Icon(
-                    if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = chevronRot },
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (timing.reduce) {
+                    fadeIn(tween(timing.reducedFade(), easing = LinearEasing))
+                } else {
+                    expandVertically(timing.spring(DshnMotion.Gentle)) +
+                        fadeIn(timing.tween(DshnMotion.Short, DshnMotion.Enter))
+                },
+                exit = if (timing.reduce) {
+                    fadeOut(tween(timing.reducedFade(), easing = LinearEasing))
+                } else {
+                    shrinkVertically(timing.tween(DshnMotion.exitOf(DshnMotion.Medium), DshnMotion.Exit)) +
+                        fadeOut(timing.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit))
+                }
+            ) {
                 Text(
                     text = section.preview + if (section.truncated) "\n…" else "",
                     style = MaterialTheme.typography.labelSmall,
@@ -681,7 +717,7 @@ private fun ToolsTabBody(tools: List<ContextToolInfo>) {
         } else {
             for (tool in tools) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = DshnShape.S,
                     color = semantic.subtleBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -755,7 +791,7 @@ private fun SkillsTabBody(skills: List<ContextSkillInfo>) {
             )
             for (skill in skills) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = DshnShape.S,
                     color = semantic.subtleBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {

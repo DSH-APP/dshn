@@ -24,9 +24,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.core.ui.DshnLight
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
 
 /**
  * Five visual states of the agent status dot (UI standard §9.4).
@@ -79,6 +80,7 @@ fun DshnStatusDot(
     val breathLevel = remember { mutableFloatStateOf(0.5f) }
     val errorPing = remember { Animatable(1f) }
 
+    HighFrameRateEffect(active = state == AgentDotState.Booting || state == AgentDotState.Busy)
     LaunchedEffect(state, timing) {
         if (timing.reduce) {
             breathLevel.floatValue = 1f
@@ -88,17 +90,17 @@ fun DshnStatusDot(
             AgentDotState.Booting -> {
                 val cycle = timing.work(DshnMotion.SpinnerCycle)
                 var last = -1L
-                loopFrames { now ->
+                loopFramesNanos { now ->
                     if (last >= 0L) {
-                        spinAngle.floatValue = MotionMath.advance(spinAngle.floatValue / 360f, now - last, cycle) * 360f
+                        spinAngle.floatValue = MotionMath.advanceNanos(spinAngle.floatValue / 360f, now - last, cycle) * 360f
                     }
                     last = now
                 }
             }
             AgentDotState.Busy -> {
                 val cycle = timing.work(DshnMotion.BreathCycle)
-                loopFrames { now ->
-                    breathLevel.floatValue = MotionMath.breathLevel(now, cycle)
+                loopFramesNanos { now ->
+                    breathLevel.floatValue = MotionMath.breathLevelNanos(now, cycle)
                 }
             }
             else -> breathLevel.floatValue = 0f

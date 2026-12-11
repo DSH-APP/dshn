@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,11 +82,16 @@ import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiPendingUpload
 import dev.dshn.app.runtime.VoiceUiState
 import dev.dshn.core.ui.DshnLight
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
-import dev.dshn.core.ui.StatusDot
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnAttachMenuAnchor
 import dev.dshn.core.ui.components.DshnSendButton
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.components.DshnVoiceOrb
 import dev.dshn.core.ui.components.SendButtonMode
 import dev.dshn.core.ui.tr
 import java.util.Locale
@@ -123,7 +129,7 @@ internal fun SlashSuggestions(input: String, commands: List<SlashCommandDescript
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         shadowElevation = 2.dp
@@ -169,7 +175,9 @@ internal fun Composer(
     pendingFiles: List<UiPendingUpload> = emptyList(),
     attachingFile: Boolean = false,
     voiceState: VoiceUiState,
-    onOpenAttachSheet: () -> Unit = {},
+    onPickAlbum: () -> Unit = {},
+    onPickCamera: () -> Unit = {},
+    onPickFile: () -> Unit = {},
     onRemoveImage: (String) -> Unit,
     onRemoveFile: (String) -> Unit = {},
     onStartVoiceRecording: () -> Unit,
@@ -209,6 +217,7 @@ internal fun Composer(
     val semantic = LocalDshnColors.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    var attachMenuExpanded by remember { mutableStateOf(false) }
     // Below ~400dp (or with large fonts) the toolbar has no room for the percentage text next to
     // the approval chip, so the context indicator shrinks to its ring; the popup shows the number.
     val showContextPercent = configuration.screenWidthDp >= 400 && configuration.fontScale <= 1.15f
@@ -220,7 +229,7 @@ internal fun Composer(
             .widthIn(max = 760.dp)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(26.dp),
+        shape = DshnShape.XL,
         color = semantic.composerBg,
         border = BorderStroke(1.dp, semantic.cardBorder),
         shadowElevation = if (semantic.isDark) 0.dp else 3.dp
@@ -245,7 +254,7 @@ internal fun Composer(
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(DshnShape.S)
                                 .background(semantic.subtleBg),
                             contentAlignment = Alignment.Center
                         ) {
@@ -257,9 +266,9 @@ internal fun Composer(
                     }
                     if (attachingFile) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = DshnShape.S,
                             color = semantic.subtleBg,
-                            modifier = Modifier.height(44.dp)
+                            modifier = Modifier.heightIn(min = 44.dp)
                         ) {
                             Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -272,7 +281,7 @@ internal fun Composer(
             // Live Voice Recording / Transcribing bar (DSH 0.2.3 preview voice input)
             if (voiceState.recording || voiceState.transcribing) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = DshnShape.M,
                     color = if (voiceState.recording) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                     else semantic.subtleBg,
                     modifier = Modifier
@@ -285,7 +294,12 @@ internal fun Composer(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (voiceState.recording) {
-                            StatusDot(PillTone.ERROR, size = 8.dp, pulsing = true)
+                            DshnVoiceOrb(
+                                recording = true,
+                                amplitude = voiceState.amplitude,
+                                size = 34.dp,
+                                iconSize = 15.dp
+                            )
                             val secs = (voiceState.durationMs / 1000L).toInt()
                             val timeStr = String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -300,20 +314,11 @@ internal fun Composer(
                                     modifier = Modifier.alignByBaseline()
                                 )
                             }
-                            // Simple live amplitude bar
-                            val barWidth = (16f + voiceState.amplitude * 44f).dp
-                            Box(
-                                modifier = Modifier
-                                    .width(barWidth)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(MaterialTheme.colorScheme.error)
-                            )
                             Spacer(Modifier.weight(1f))
                             IconButton(
                                 onClick = onCancelVoiceRecording,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(40.dp)
                                     .testTag("chat_voice_cancel_button")
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = tr("取消录音", "Cancel"), modifier = Modifier.size(18.dp))
@@ -326,7 +331,7 @@ internal fun Composer(
                                 shape = CircleShape,
                                 color = DshnLight.colors.brandText,
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(36.dp)
                                     .testTag("chat_voice_finish_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -356,7 +361,7 @@ internal fun Composer(
             val voiceCloudFailedError = voiceState.error
             if (!voiceState.recording && !voiceState.transcribing && voiceState.cloudAsrFailed && voiceCloudFailedError != null) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -424,21 +429,16 @@ internal fun Composer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!readOnly) {
-                    IconButton(
-                        onClick = onOpenAttachSheet,
+                    DshnAttachMenuAnchor(
+                        expanded = attachMenuExpanded,
+                        onExpandedChange = { attachMenuExpanded = it },
+                        onPickAlbum = onPickAlbum,
+                        onPickCamera = onPickCamera,
+                        onPickFile = onPickFile,
                         enabled = enabled && !streaming && !attachingImage && !attachingFile,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("chat_attach_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.Add,
-                            contentDescription = tr("添加附件", "Add attachment"),
-                            tint = if (pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                        hasAttachments = pendingImages.isNotEmpty() || pendingFiles.isNotEmpty(),
+                        buttonTestTag = "chat_attach_button"
+                    )
                 }
                 if (!readOnly) {
                     ComposerChipScroller(
@@ -578,7 +578,7 @@ private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
     val bmp = rememberAttachmentThumbnail(img, with(LocalDensity.current) { 56.dp.roundToPx() })
     Box(modifier = Modifier.size(60.dp)) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = DshnShape.S,
             border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
             modifier = Modifier.size(56.dp).align(Alignment.BottomStart)
         ) {
@@ -615,10 +615,10 @@ private fun PendingImageThumb(img: UiImageAttachment, onRemove: () -> Unit) {
 private fun PendingFileChip(file: UiPendingUpload, onRemove: () -> Unit) {
     val semantic = LocalDshnColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = DshnShape.S,
         color = semantic.subtleBg,
         border = BorderStroke(1.dp, semantic.cardBorder),
-        modifier = Modifier.height(44.dp)
+        modifier = Modifier.heightIn(min = 44.dp)
     ) {
         Row(
             modifier = Modifier.padding(start = 10.dp, end = 4.dp),
@@ -701,12 +701,18 @@ private fun VoiceSettingsIconButton(
                 )
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = DshnShape.M
+        ) {
+            DshnAnchoredMenuReveal(pivotX = 1f, pivotY = 1f) {
+                Column {
             DropdownMenuItem(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(tr("自动朗读回复", "Auto read replies"), modifier = Modifier.weight(1f))
-                        Switch(checked = voiceState.autoReadAloud, onCheckedChange = { onSetAutoReadAloud(it) })
+                        DshnSwitch(checked = voiceState.autoReadAloud, onCheckedChange = { onSetAutoReadAloud(it) })
                     }
                 },
                 onClick = { onSetAutoReadAloud(!voiceState.autoReadAloud) }
@@ -793,6 +799,8 @@ private fun VoiceSettingsIconButton(
                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 onClick = { expanded = false; onStartSystemDictation() }
             )
+                }
+            }
         }
     }
 }

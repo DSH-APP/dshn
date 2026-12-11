@@ -51,8 +51,16 @@ import androidx.compose.ui.unit.dp
 import dev.dshn.app.data.ModelCapabilityCatalog
 import dev.dshn.app.data.ModelCheckStatus
 import dev.dshn.app.data.ThirdPartyModelEntry
+import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
+import dev.dshn.core.ui.components.DshnConfigTestButton
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSelfCheckItem
+import dev.dshn.core.ui.components.DshnSelfCheckList
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.components.SelfCheckStatus
+import dev.dshn.core.ui.components.resolveConfigTestStatus
 import dev.dshn.core.ui.tr
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -121,17 +129,17 @@ internal fun ThirdPartyModelEditorDialog(
                     onValueChange = { nameDraft = it },
                     singleLine = true,
                     label = { Text(tr("显示名称", "Display name")) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(tr("上下文窗口 (Context Window)", "Context Window (tokens)"), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((label, value) in listOf("32K" to 32_768, "64K" to 65_536, "128K" to 128_000, "200K" to 200_000, "1M" to 1_048_576)) {
-                        FilterChip(
+                        DshnFilterChip(
                             selected = contextDraft.trim().toIntOrNull() == value,
                             onClick = { contextDraft = value.toString() },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            label = label
                         )
                     }
                 }
@@ -141,17 +149,17 @@ internal fun ThirdPartyModelEditorDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     label = { Text(tr("上下文 Token 上限", "Max context tokens")) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(tr("单次最大输出 (Max Tokens)", "Max Output Tokens"), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((label, value) in listOf("4K" to 4_096, "8K" to 8_192, "16K" to 16_384, "32K" to 32_768, "64K" to 65_536)) {
-                        FilterChip(
+                        DshnFilterChip(
                             selected = maxTokDraft.trim().toIntOrNull() == value,
                             onClick = { maxTokDraft = value.toString() },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            label = label
                         )
                     }
                 }
@@ -161,51 +169,51 @@ internal fun ThirdPartyModelEditorDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     label = { Text(tr("最大输出 Token 数", "Max output tokens")) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(tr("模型能力", "Capabilities"), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                    DshnFilterChip(
                         selected = supportsTools,
                         onClick = { supportsTools = !supportsTools },
-                        label = { Text(tr("工具调用", "Tools")) }
+                        label = tr("工具调用", "Tools")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = supportsImage,
                         onClick = { supportsImage = !supportsImage },
-                        label = { Text(tr("识图 (Vision)", "Vision")) }
+                        label = tr("识图 (Vision)", "Vision")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = supportsAudio,
                         onClick = { supportsAudio = !supportsAudio },
-                        label = { Text(tr("语音 / 音频", "Audio")) }
+                        label = tr("语音 / 音频", "Audio")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = supportsReasoning,
                         onClick = { supportsReasoning = !supportsReasoning },
-                        label = { Text(tr("深度思考", "Reasoning")) }
+                        label = tr("深度思考", "Reasoning")
                     )
                 }
 
                 Text(tr("OpenAI 网关兼容参数", "OpenAI Gateway Compatibility"), style = MaterialTheme.typography.labelLarge)
                 val autoField = if (ModelCapabilityCatalog.isOfficialOpenAiHost(providerBaseUrl)) "max_completion_tokens" else "max_tokens"
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DshnFilterChip(
                         selected = maxTokensField.isEmpty(),
                         onClick = { maxTokensField = "" },
-                        label = { Text(tr("自动 ($autoField)", "Auto ($autoField)"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("自动 ($autoField)", "Auto ($autoField)")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = maxTokensField == "max_tokens",
                         onClick = { maxTokensField = "max_tokens" },
-                        label = { Text("max_tokens", style = MaterialTheme.typography.labelSmall) }
+                        label = "max_tokens"
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = maxTokensField == "max_completion_tokens",
                         onClick = { maxTokensField = "max_completion_tokens" },
-                        label = { Text("max_completion_tokens", style = MaterialTheme.typography.labelSmall) }
+                        label = "max_completion_tokens"
                     )
                 }
                 Row(
@@ -221,7 +229,7 @@ internal fun ThirdPartyModelEditorDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = strictMode, onCheckedChange = { strictMode = it })
+                    DshnSwitch(checked = strictMode, onCheckedChange = { strictMode = it })
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -236,23 +244,23 @@ internal fun ThirdPartyModelEditorDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = supportsStore, onCheckedChange = { supportsStore = it })
+                    DshnSwitch(checked = supportsStore, onCheckedChange = { supportsStore = it })
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DshnFilterChip(
                         selected = devRole == null,
                         onClick = { devRole = null },
-                        label = { Text(tr("developer角色:自动", "dev role: auto"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("developer角色:自动", "dev role: auto")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = devRole == false,
                         onClick = { devRole = false },
-                        label = { Text(tr("用 system", "Use system"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("用 system", "Use system")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = devRole == true,
                         onClick = { devRole = true },
-                        label = { Text(tr("用 developer", "Use developer"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("用 developer", "Use developer")
                     )
                 }
             }
@@ -326,36 +334,36 @@ internal fun ModelConfigTestDialog(
                     singleLine = true,
                     label = { Text(tr("待测试模型 ID", "Model ID to test")) },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("model_tester_model_input")
                 )
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FilterChip(
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DshnFilterChip(
                         selected = state.testTools,
                         enabled = !state.running,
                         onClick = { onUpdateOptions(null, !state.testTools, null, null) },
-                        label = { Text(tr("测工具调用", "Test tools"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("测工具调用", "Test tools")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = state.testVision,
                         enabled = !state.running,
                         onClick = { onUpdateOptions(null, null, !state.testVision, null) },
-                        label = { Text(tr("测识图", "Test vision"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("测识图", "Test vision")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = state.testAudio,
                         enabled = !state.running,
                         onClick = { onUpdateOptions(null, null, null, !state.testAudio) },
-                        label = { Text(tr("测语音", "Test audio"), style = MaterialTheme.typography.labelSmall) }
+                        label = tr("测语音", "Test audio")
                     )
                 }
 
                 if (state.running) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = DshnShape.M,
                         color = semantic.subtleBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -383,52 +391,30 @@ internal fun ModelConfigTestDialog(
                         color = if (report.allCorePassed) semantic.success else MaterialTheme.colorScheme.error
                     )
 
-                    for (item in report.checks) {
-                        val (icon, tint) = when (item.status) {
-                            ModelCheckStatus.PASS -> Icons.Rounded.CheckCircle to semantic.success
-                            ModelCheckStatus.WARN -> Icons.Rounded.Warning to semantic.warning
-                            ModelCheckStatus.FAIL -> Icons.Rounded.Error to MaterialTheme.colorScheme.error
-                            ModelCheckStatus.SKIPPED -> Icons.Rounded.RemoveCircleOutline to MaterialTheme.colorScheme.outline
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = semantic.subtleBg,
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            if (isZh) item.titleZh else item.titleEn,
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                        if (item.latencyMs > 0L) {
-                                            Text(
-                                                "${item.latencyMs} ms",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        if (isZh) item.detailZh else item.detailEn,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                    Surface(
+                        shape = DshnShape.S,
+                        color = semantic.subtleBg,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        DshnSelfCheckList(
+                            items = report.checks.mapIndexed { idx, item ->
+                                DshnSelfCheckItem(
+                                    id = "model_check_$idx",
+                                    title = if (isZh) item.titleZh else item.titleEn,
+                                    detail = if (isZh) item.detailZh else item.detailEn,
+                                    status = when (item.status) {
+                                        ModelCheckStatus.PASS -> SelfCheckStatus.Passed
+                                        ModelCheckStatus.WARN -> SelfCheckStatus.Warn
+                                        ModelCheckStatus.FAIL -> SelfCheckStatus.Failed
+                                        ModelCheckStatus.SKIPPED -> SelfCheckStatus.Skipped
+                                    },
+                                    metricText = item.latencyMs.takeIf { it > 0L }?.let { "$it ms" }
+                                )
+                            },
+                            multilineDetail = true,
+                            hapticOnFailure = false
+                        )
                     }
 
                     if (report.suggestedPatch != null && state.targetProviderId != null) {
@@ -467,15 +453,21 @@ internal fun ModelConfigTestDialog(
             TextButton(onClick = onDismiss) { Text(tr("关闭", "Close")) }
         },
         confirmButton = {
-            Button(
-                enabled = !state.running && state.modelId.isNotBlank(),
+            val testStatus = resolveConfigTestStatus(
+                running = state.running,
+                hasReport = state.report != null,
+                passed = state.report?.allCorePassed == true
+            )
+            DshnConfigTestButton(
+                status = testStatus,
+                enabled = state.modelId.isNotBlank(),
+                idleLabel = tr("开始测试", "Run test"),
+                successLabel = tr("可用", "OK"),
+                failedLabel = tr("重试测试", "Retry"),
+                latencyMs = state.report?.totalLatencyMs,
                 onClick = onRunTest,
                 modifier = Modifier.testTag("model_tester_run_button")
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (state.report == null) tr("开始测试", "Run test") else tr("重新测试", "Re-test"))
-            }
+            )
         }
     )
 }

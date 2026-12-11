@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Security
@@ -52,10 +53,13 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.SwitchRow
 import dev.dshn.core.ui.acpApprovalPolicyLabel
 import dev.dshn.core.ui.appVersionName
+import dev.dshn.core.ui.motion.rememberSystemAnimationsEnabled
 import dev.dshn.core.ui.tierLabel
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @Composable
 internal fun SettingsList(inner: PaddingValues, content: LazyListScope.() -> Unit) {
@@ -126,7 +130,7 @@ fun SettingsHomeScreen(
             item {
                 val semantic = LocalDshnColors.current
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = DshnShape.L,
                     color = semantic.heroBg,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -172,10 +176,30 @@ fun SettingsHomeScreen(
                 }
             }
             item {
-                SettingsGroup(tr("常规", "General")) {
+                val systemAnimationsOn = rememberSystemAnimationsEnabled()
+                SettingsGroup(
+                    tr("常规", "General"),
+                    footer = if (!systemAnimationsOn) {
+                        tr(
+                            "系统已开启「移除动画」，当前全局按减少动效显示。",
+                            "System animations are turned off, so reduced motion is active app-wide."
+                        )
+                    } else null
+                ) {
                     SettingsRow(tr("外观", "Appearance"), icon = Icons.Rounded.Palette, subtitle = themeName, onClick = { showTheme = true })
                     SettingsDivider()
                     SettingsRow(tr("语言", "Language"), icon = Icons.Rounded.Language, subtitle = langName, onClick = { showLang = true })
+                    SettingsDivider()
+                    SwitchRow(
+                        title = tr("减少动效", "Reduce motion"),
+                        subtitle = tr(
+                            "停止循环流光与呼吸，形变改为短淡入淡出（保留进度与长按批准）",
+                            "Stops decorative loops and turns transitions into short fades"
+                        ),
+                        icon = Icons.Rounded.MotionPhotosOff,
+                        checked = settings.reduceMotion,
+                        onCheckedChange = { vm.setReduceMotion(it) }
+                    )
                 }
             }
             item {

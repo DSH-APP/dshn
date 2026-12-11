@@ -54,6 +54,7 @@ import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.UiStrings
 import java.text.SimpleDateFormat
 import java.util.Date
+import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -251,7 +252,7 @@ internal fun DeviceLabTrialCard(
         }
     ) {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = DshnShape.S,
             color = semantic.subtleBg,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -371,7 +372,7 @@ internal fun DeviceLabTrialCard(
                 else -> if (res.isError) PillTone.ERROR else PillTone.INFO
             }
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = DshnShape.S,
                 color = semantic.codeBg,
                 border = BorderStroke(1.dp, semantic.cardBorder),
                 modifier = Modifier.fillMaxWidth()
@@ -453,7 +454,7 @@ internal fun DeviceLabAuditCard(
                         else -> PillTone.NEUTRAL
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = DshnShape.S,
                         color = semantic.subtleBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {

@@ -63,7 +63,7 @@ fun Modifier.pressFeedback(
         when {
             timing.reduce -> scale.snapTo(1f)
             pressed -> scale.animateTo(pressedScale, timing.tween(DshnMotion.Micro, DshnMotion.Standard))
-            else -> scale.animateTo(1f, timing.spring(DshnMotion.Snappy))
+            else -> scale.animateTo(1f, timing.unitSpring(DshnMotion.Snappy))
         }
     }
     graphicsLayer {
@@ -124,6 +124,8 @@ fun Modifier.statusLight(
         }
         glow.animateTo(target, timing.tween(if (calm) DshnMotion.Long else DshnMotion.Medium))
     }
+    HighFrameRateEffect(active = state == DshnLightState.Live || state == DshnLightState.Waiting)
+
     LaunchedEffect(state, calm, timing) {
         if (timing.reduce) {
             breath.floatValue = 1f
@@ -133,16 +135,16 @@ fun Modifier.statusLight(
             DshnLightState.Live -> {
                 val lap = timing.work(if (calm) DshnMotion.CalmCycle else DshnMotion.SweepCycle)
                 var last = -1L
-                loopFrames { now ->
+                loopFramesNanos { now ->
                     if (last >= 0L) {
-                        angle.floatValue = MotionMath.advance(angle.floatValue / 360f, now - last, lap) * 360f
+                        angle.floatValue = MotionMath.advanceNanos(angle.floatValue / 360f, now - last, lap) * 360f
                     }
                     last = now
                 }
             }
             DshnLightState.Waiting -> {
                 val cycle = timing.work(DshnMotion.BreathCycle)
-                loopFrames { now -> breath.floatValue = MotionMath.breathLevel(now, cycle) }
+                loopFramesNanos { now -> breath.floatValue = MotionMath.breathLevelNanos(now, cycle) }
             }
             else -> breath.floatValue = 1f
         }
@@ -249,13 +251,14 @@ fun Modifier.breathing(
 ): Modifier = composed {
     val timing = currentMotionTiming()
     val level = remember { mutableFloatStateOf(1f) }
+    HighFrameRateEffect(active = enabled)
     LaunchedEffect(enabled, timing) {
         if (!enabled || timing.reduce) {
             level.floatValue = 1f
             return@LaunchedEffect
         }
         val cycle = timing.work(DshnMotion.BreathCycle)
-        loopFrames { now -> level.floatValue = MotionMath.breathLevel(now, cycle) }
+        loopFramesNanos { now -> level.floatValue = MotionMath.breathLevelNanos(now, cycle) }
     }
     graphicsLayer {
         alpha = if (enabled) minAlpha + (maxAlpha - minAlpha) * level.floatValue else 1f
@@ -286,12 +289,13 @@ fun Modifier.shimmer(
             calm = true
         }
     }
+    HighFrameRateEffect(active = active)
     LaunchedEffect(active, calm, timing) {
         if (!active) return@LaunchedEffect
         val cycle = timing.work(if (calm) DshnMotion.CalmCycle else DshnMotion.ShimmerCycle)
         var last = -1L
-        loopFrames { now ->
-            if (last >= 0L) progress.floatValue = MotionMath.advance(progress.floatValue, now - last, cycle)
+        loopFramesNanos { now ->
+            if (last >= 0L) progress.floatValue = MotionMath.advanceNanos(progress.floatValue, now - last, cycle)
             last = now
         }
     }

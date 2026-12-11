@@ -53,9 +53,10 @@ import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.motion.shimmer
 import dev.dshn.core.ui.tr
@@ -117,6 +118,7 @@ fun DshnThinkingBlock(
         }
     }
 
+    HighFrameRateEffect(active = live)
     val twinkle = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(live, timing) {
         if (!live || timing.reduce) {
@@ -124,7 +126,7 @@ fun DshnThinkingBlock(
             return@LaunchedEffect
         }
         val cycle = timing.work(DshnMotion.Beat)
-        loopFrames { now -> twinkle.floatValue = MotionMath.breathLevel(now, cycle) }
+        loopFramesNanos { now -> twinkle.floatValue = MotionMath.breathLevelNanos(now, cycle) }
     }
 
     val liveBg = palette.think.copy(alpha = if (semantic.isDark) 0.14f else 0.09f)
@@ -237,7 +239,7 @@ fun DshnThinkingBlock(
                             )
                             Text(
                                 text = secsText,
-                                style = DshnType.NumberMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                style = DshnType.NumberSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 modifier = Modifier.alignByBaseline()
@@ -259,7 +261,7 @@ fun DshnThinkingBlock(
                             )
                             Text(
                                 text = thinking.length.toString(),
-                                style = DshnType.NumberMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                                style = DshnType.NumberSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 modifier = Modifier.alignByBaseline()
@@ -278,7 +280,7 @@ fun DshnThinkingBlock(
                         Spacer(Modifier.width(DshnSpace.X2))
                         Text(
                             text = "${secsText}s",
-                            style = DshnType.NumberMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
+                            style = DshnType.NumberSmall,
                             color = palette.thinkText.copy(alpha = 0.85f),
                             maxLines = 1
                         )
@@ -313,7 +315,7 @@ fun DshnThinkingBlock(
                             SelectionContainer {
                                 Text(
                                     text = thinking,
-                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -343,21 +345,21 @@ private fun ThinkingSkeletonLines(baseColor: Color, shimmerColor: Color) {
             Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(DshnShape.Full)
                 .background(baseColor)
         )
         Box(
             Modifier
                 .fillMaxWidth(0.84f)
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(DshnShape.Full)
                 .background(baseColor)
         )
         Box(
             Modifier
                 .fillMaxWidth(0.56f)
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .clip(DshnShape.Full)
                 .background(baseColor)
         )
     }

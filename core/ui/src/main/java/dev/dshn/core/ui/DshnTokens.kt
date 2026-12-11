@@ -84,4 +84,12 @@ object DshnType {
         lineHeight = 20.sp,
         fontFeatureSettings = "tnum"
     )
+
+    /** Compact monospace tabular numbers for tool timers, check latencies and exit codes. */
+    val NumberSmall = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontFeatureSettings = "tnum"
+    )
 }

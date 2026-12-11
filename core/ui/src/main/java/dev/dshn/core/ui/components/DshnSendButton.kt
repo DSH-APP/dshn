@@ -41,9 +41,10 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
 import dev.dshn.core.ui.motion.currentMotionTiming
-import dev.dshn.core.ui.motion.loopFrames
+import dev.dshn.core.ui.motion.loopFramesNanos
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 
@@ -119,13 +120,14 @@ fun DshnSendButton(
     )
     val ringAngle = remember { mutableFloatStateOf(0f) }
 
+    HighFrameRateEffect(active = mode == SendButtonMode.Stop)
     LaunchedEffect(mode, timing) {
         if (mode != SendButtonMode.Stop || timing.reduce) return@LaunchedEffect
         val cycle = timing.work(DshnMotion.Beat)
         var last = -1L
-        loopFrames { now ->
+        loopFramesNanos { now ->
             if (last >= 0L) {
-                ringAngle.floatValue = MotionMath.advance(ringAngle.floatValue / 360f, now - last, cycle) * 360f
+                ringAngle.floatValue = MotionMath.advanceNanos(ringAngle.floatValue / 360f, now - last, cycle) * 360f
             }
             last = now
         }
@@ -212,7 +214,7 @@ fun DshnSendButton(
             Box(
                 modifier = Modifier
                     .size(12.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(2.dp))
                     .background(contentColor)
             )
         }
@@ -236,7 +238,7 @@ private fun MorphIconSlot(
     )
     val scale by animateFloatAsState(
         targetValue = if (active || timing.reduce) 1f else 0.4f,
-        animationSpec = timing.spring(DshnMotion.Bouncy),
+        animationSpec = timing.unitSpring(DshnMotion.Bouncy),
         label = "sendIconScale"
     )
     val rotation by animateFloatAsState(

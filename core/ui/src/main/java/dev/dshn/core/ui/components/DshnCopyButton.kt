@@ -77,7 +77,7 @@ fun DshnCopyButton(
     )
     val checkScale by animateFloatAsState(
         targetValue = if (copied || timing.reduce) 1f else 0.45f,
-        animationSpec = timing.spring(DshnMotion.Bouncy),
+        animationSpec = timing.unitSpring(DshnMotion.Bouncy),
         label = "checkIconScale"
     )
 

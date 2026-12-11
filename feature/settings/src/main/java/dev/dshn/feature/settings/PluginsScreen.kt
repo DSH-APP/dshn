@@ -73,6 +73,7 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
 
 internal data class ParsedPluginSpecPreview(
     val packageName: String,
@@ -317,7 +318,7 @@ fun PluginsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = DshnShape.M,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("plugins_install_input")
@@ -334,7 +335,7 @@ fun PluginsScreen(
                                 },
                                 enabled = installSpec.isNotBlank() && busyName == null,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = DshnShape.M,
                                 modifier = Modifier.testTag("plugins_install_button")
                             ) {
                                 if (installing) {
@@ -353,7 +354,7 @@ fun PluginsScreen(
                         OutlinedButton(
                             onClick = { showGitImportDialog = true },
                             enabled = busyName == null,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("plugins_import_git_button")
@@ -376,7 +377,7 @@ fun PluginsScreen(
                                 )
                             },
                             enabled = busyName == null,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("plugins_import_local_button")
@@ -628,7 +629,7 @@ private fun GitPluginImportDialog(
                     label = { Text(tr("Git 仓库地址", "Repository URL")) },
                     placeholder = { Text("https://github.com/owner/dsh-plugin") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("plugins_git_url_input")
@@ -640,7 +641,7 @@ private fun GitPluginImportDialog(
                     label = { Text(tr("分支 / Tag / Commit（可选，默认主分支）", "Branch / Tag / Commit (optional)")) },
                     placeholder = { Text("main") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -650,7 +651,7 @@ private fun GitPluginImportDialog(
                     label = { Text(tr("插件子目录（Monorepo 可选）", "Subdirectory (optional for monorepos)")) },
                     placeholder = { Text("packages/my-dsh-plugin") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -661,7 +662,7 @@ private fun GitPluginImportDialog(
                     label = { Text(tr("Access Token（私有仓库可选，不落盘）", "Access Token (optional, not saved)")) },
                     placeholder = { Text("ghp_...") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = DshnShape.S,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (!validation.isNullOrBlank()) {
@@ -754,7 +755,7 @@ private fun PluginBundleRow(
                         onClick = onInstall,
                         enabled = !anyBusy,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = DshnShape.S
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))

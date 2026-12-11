@@ -124,7 +124,7 @@ fun MotionCatalogScreen(onBack: () -> Unit) {
             ProvideDshnMotion(reduceMotion = reduce, timeScale = if (slow) 4f else 1f) {
                 SecondaryScaffold(
                     title = tr("动效目录", "Motion catalog"),
-                    subtitle = tr("开发用 · 第 1 批地基 + 第 2 批对话核心", "Developer tool · batch 1 foundation + batch 2 chat core"),
+                    subtitle = tr("开发用 · 第 1～4 批完整动效库与 60/120Hz 适配", "Developer tool · complete batches 1–4 + 60/120 Hz"),
                     onBack = onBack
                 ) { inner ->
                     LazyColumn(
@@ -147,6 +147,7 @@ fun MotionCatalogScreen(onBack: () -> Unit) {
                                 onSlow = { slow = it }
                             )
                         }
+                        batch3And4CatalogCells()
                         batch2CatalogCells()
                         item(key = "timing") { TimingCell() }
                         item(key = "springs") { SpringsCell() }
@@ -276,10 +277,8 @@ private fun ControlsCell(
     onReduce: (Boolean) -> Unit,
     onSlow: (Boolean) -> Unit
 ) {
-    val haptics = rememberHaptics()
     val systemOn = rememberSystemAnimationsEnabled()
     val effective = LocalReduceMotion.current
-    val toggle = { on: Boolean -> haptics(if (on) DshnHaptic.ToggleOn else DshnHaptic.ToggleOff) }
     SettingsGroup(
         title = null,
         footer = if (systemOn) {
@@ -297,21 +296,21 @@ private fun ControlsCell(
         SwitchRow(
             title = tr("深色", "Dark"),
             checked = dark,
-            onCheckedChange = { onDark(it); toggle(it) }
+            onCheckedChange = onDark
         )
         SettingsDivider(indent = 14.dp)
         SwitchRow(
             title = tr("减少动效", "Reduce motion"),
             subtitle = tr("循环停下，形变改成短淡入淡出", "Loops stop, shape changes become short fades"),
             checked = reduce,
-            onCheckedChange = { onReduce(it); toggle(it) }
+            onCheckedChange = onReduce
         )
         SettingsDivider(indent = 14.dp)
         SwitchRow(
             title = tr("慢放 ×4", "Slow motion ×4"),
             subtitle = tr("所有时长乘 4，看清曲线", "Every duration ×4"),
             checked = slow,
-            onCheckedChange = { onSlow(it); toggle(it) }
+            onCheckedChange = onSlow
         )
     }
 }

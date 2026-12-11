@@ -1,9 +1,11 @@
 package dev.dshn.core.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +61,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,8 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.dshn.core.ui.components.DshnCopyButton
+import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.components.DshnTypingDots
+import dev.dshn.core.ui.motion.DshnHaptics
+import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.breathing
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 
 enum class PillTone { NEUTRAL, INFO, SUCCESS, WARNING, ERROR }
 
@@ -102,7 +112,7 @@ fun StatusPill(
     modifier: Modifier = Modifier
 ) {
     val (bg, fg, dot) = toneColors(tone)
-    Surface(color = bg, shape = RoundedCornerShape(999.dp), modifier = modifier) {
+    Surface(color = bg, shape = DshnShape.Full, modifier = modifier) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -167,11 +177,29 @@ private const val SPARK_PATH =
     "M72,29 C72.7,33.3 73.7,34.3 78,35 C73.7,35.7 72.7,36.7 72,41 C71.3,36.7 70.3,35.7 66,35 C70.3,34.3 71.3,33.3 72,29 Z"
 
 @Composable
-fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
+fun BrandMark(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    animated: Boolean = false
+) {
+    val timing = currentMotionTiming()
     val bubble = remember { PathParser().parsePathString(BUBBLE_PATH).toPath() }
     val chevron = remember { PathParser().parsePathString(CHEVRON_PATH).toPath() }
     val cursor = remember { PathParser().parsePathString(CURSOR_PATH).toPath() }
     val spark = remember { PathParser().parsePathString(SPARK_PATH).toPath() }
+    val chevronMeasure = remember(chevron) { PathMeasure().apply { setPath(chevron, false) } }
+    val cursorMeasure = remember(cursor) { PathMeasure().apply { setPath(cursor, false) } }
+    val animChevronPath = remember { Path() }
+    val animCursorPath = remember { Path() }
+    val drawProgress = remember(animated) { Animatable(if (animated && !timing.reduce) 0f else 1f) }
+    LaunchedEffect(animated, timing) {
+        if (!animated || timing.reduce) {
+            drawProgress.snapTo(1f)
+        } else {
+            drawProgress.snapTo(0f)
+            drawProgress.animateTo(1f, timing.tween(DshnMotion.Long + DshnMotion.Medium, DshnMotion.Enter))
+        }
+    }
     val clip = remember {
         Path().apply {
             addRoundRect(
@@ -201,6 +229,7 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
     }
     val chevronColor = Color(0xFF3A50E6)
     Canvas(modifier = modifier.size(size)) {
+        val p = drawProgress.value
         val unit = this.size.minDimension / 72f
         scale(scale = unit, pivot = Offset.Zero) {
             translate(left = -18f, top = -18f) {
@@ -216,9 +245,28 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
                         size = Size(72f, 72f)
                     )
                     drawPath(bubble, Color.White)
-                    drawPath(chevron, chevronColor, style = chevronStroke)
-                    drawPath(cursor, chevronColor, style = chevronStroke)
-                    drawPath(spark, Color.White)
+                    if (p >= 0.999f) {
+                        drawPath(chevron, chevronColor, style = chevronStroke)
+                        drawPath(cursor, chevronColor, style = chevronStroke)
+                        drawPath(spark, Color.White)
+                    } else {
+                        val chevFrac = (p / 0.55f).coerceIn(0f, 1f)
+                        if (chevFrac > 0.001f) {
+                            animChevronPath.reset()
+                            chevronMeasure.getSegment(0f, chevronMeasure.length * chevFrac, animChevronPath, true)
+                            drawPath(animChevronPath, chevronColor, style = chevronStroke)
+                        }
+                        val curFrac = ((p - 0.45f) / 0.35f).coerceIn(0f, 1f)
+                        if (curFrac > 0.001f) {
+                            animCursorPath.reset()
+                            cursorMeasure.getSegment(0f, cursorMeasure.length * curFrac, animCursorPath, true)
+                            drawPath(animCursorPath, chevronColor, style = chevronStroke)
+                        }
+                        val sparkAlpha = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                        if (sparkAlpha > 0.001f) {
+                            drawPath(spark, Color.White, alpha = sparkAlpha)
+                        }
+                    }
                 }
             }
         }
@@ -293,7 +341,7 @@ fun SettingsGroup(
             )
         }
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = DshnShape.L,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, semantic.cardBorder),
             modifier = Modifier.fillMaxWidth()
@@ -323,7 +371,7 @@ fun SettingsDivider(indent: Dp = 56.dp) {
 @Composable
 private fun RowIcon(icon: ImageVector, tint: Color) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = DshnShape.S,
         color = tint.copy(alpha = 0.12f),
         modifier = Modifier.size(32.dp)
     ) {
@@ -346,11 +394,25 @@ fun SettingsRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = androidx.compose.material3.ripple(),
+                            enabled = enabled,
+                            onClick = onClick
+                        )
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
@@ -394,11 +456,22 @@ fun SwitchRow(
     subtitle: String? = null,
     enabled: Boolean = true
 ) {
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                enabled = enabled
+            ) {
+                val next = !checked
+                DshnHaptics.toggle(view, next)
+                onCheckedChange(next)
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
@@ -414,7 +487,7 @@ fun SwitchRow(
             }
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        DshnSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -436,7 +509,7 @@ fun InfoBanner(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = bg,
-        shape = RoundedCornerShape(16.dp)
+        shape = DshnShape.M
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -511,7 +584,7 @@ fun DshnSectionCard(
     val semantic = LocalDshnColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = DshnShape.L,
         color = if (highlighted) semantic.heroBg else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
@@ -555,7 +628,7 @@ fun CopyableCodeBox(
     val semantic = LocalDshnColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = DshnShape.S,
         color = semantic.codeBg,
         border = BorderStroke(1.dp, semantic.cardBorder)
     ) {
@@ -653,7 +726,7 @@ fun <T> ChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(DshnShape.S)
                             .clickable {
                                 onSelect(value)
                                 onDismiss()

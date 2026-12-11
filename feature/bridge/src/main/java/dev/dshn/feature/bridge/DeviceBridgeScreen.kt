@@ -82,6 +82,9 @@ import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.SwitchRow
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnPairingCodeField
+import dev.dshn.core.ui.components.PairingCodeState
 import dev.dshn.core.ui.hasNotificationPermission
 import dev.dshn.core.ui.openAccessibilitySettings
 import dev.dshn.core.ui.openAppDetails
@@ -90,6 +93,7 @@ import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -396,7 +400,7 @@ fun DeviceBridgeScreen(
                                         singleLine = true,
                                         label = { Text(tr("应用包名", "Package name")) },
                                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = DshnShape.M,
                                         modifier = Modifier.weight(1f)
                                     )
                                     FilledTonalButton(
@@ -413,7 +417,7 @@ fun DeviceBridgeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(vdState.width.toFloat() / vdState.height.toFloat())
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(DshnShape.M)
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                         .pointerInput(vdState.width, vdState.height) {
                                             detectTapGestures { offset ->
@@ -577,43 +581,44 @@ fun DeviceBridgeScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     for (ep in pairingEndpoints) {
-                                        FilterChip(
+                                        DshnFilterChip(
                                             selected = pairingEndpointDraft == "${ep.host}:${ep.port}",
                                             onClick = { pairingEndpointDraft = "${ep.host}:${ep.port}" },
-                                            label = { Text(tr("配对端口 ", "Pair ") + "${ep.host}:${ep.port}") }
+                                            label = tr("配对端口 ", "Pair ") + "${ep.host}:${ep.port}"
                                         )
                                     }
                                 }
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = pairingEndpointDraft,
-                                    onValueChange = { pairingEndpointDraft = it },
-                                    singleLine = true,
-                                    label = { Text(tr("IP:配对端口", "IP:pairing port")) },
-                                    placeholder = { Text("192.168.1.x:37xxx") },
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1.25f)
-                                        .testTag("bridge_adb_pair_endpoint_input")
-                                )
-                                OutlinedTextField(
-                                    value = pairingCodeDraft,
-                                    onValueChange = { s -> pairingCodeDraft = s.filter { it.isDigit() }.take(8) },
-                                    singleLine = true,
-                                    label = { Text(tr("6位配对码", "6-digit code")) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(0.9f)
-                                        .testTag("bridge_adb_pair_code_input")
-                                )
+                            OutlinedTextField(
+                                value = pairingEndpointDraft,
+                                onValueChange = { pairingEndpointDraft = it },
+                                singleLine = true,
+                                label = { Text(tr("IP:配对端口", "IP:pairing port")) },
+                                placeholder = { Text("192.168.1.x:37xxx") },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                shape = DshnShape.M,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("bridge_adb_pair_endpoint_input")
+                            )
+                            Text(
+                                tr("6 位无线调试配对码", "6-digit pairing code"),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val otpState = when (pairing.stage) {
+                                AdbPairingStage.PAIRED_AND_CONNECTED,
+                                AdbPairingStage.PAIRED_ONLY -> PairingCodeState.Success
+                                AdbPairingStage.ERROR -> PairingCodeState.Error
+                                else -> PairingCodeState.Normal
                             }
+                            DshnPairingCodeField(
+                                value = pairingCodeDraft,
+                                onValueChange = { pairingCodeDraft = it },
+                                state = otpState,
+                                enabled = !pairingBusy,
+                                modifier = Modifier.testTag("bridge_adb_pair_code_input")
+                            )
                             Button(
                                 enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
                                 onClick = {
@@ -642,7 +647,7 @@ fun DeviceBridgeScreen(
                                 singleLine = true,
                                 label = { Text(tr("调试端口 地址:端口", "Connect host:port")) },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = DshnShape.M,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("bridge_adb_endpoint_input")
@@ -780,7 +785,7 @@ fun DeviceBridgeScreen(
                                 singleLine = true,
                                 label = { Text(tr("自定义 su 路径（留空自动检测）", "Custom su path (blank = auto)")) },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = DshnShape.M,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = {

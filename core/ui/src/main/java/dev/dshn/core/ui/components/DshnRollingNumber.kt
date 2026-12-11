@@ -2,7 +2,6 @@ package dev.dshn.core.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -14,6 +13,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -108,7 +108,7 @@ private fun RollingDigitSlot(
     val timing = currentMotionTiming()
     val animatedDigit by animateFloatAsState(
         targetValue = digit.toFloat(),
-        animationSpec = timing.spring(DshnMotion.Snappy, visibilityThreshold = 0.005f),
+        animationSpec = timing.spring(DshnMotion.Snappy, visibilityThreshold = 0.001f),
         label = "rollingDigit"
     )
     val low = floor(animatedDigit).toInt().coerceIn(0, 9)
@@ -176,7 +176,7 @@ fun DshnContextRing(
 
     val animatedFraction by animateFloatAsState(
         targetValue = clamped,
-        animationSpec = timing.spring(DshnMotion.Gentle, visibilityThreshold = 0.001f),
+        animationSpec = timing.unitSpring(DshnMotion.Gentle),
         label = "contextRingFraction"
     )
     val animatedColor by animateColorAsState(
@@ -185,38 +185,41 @@ fun DshnContextRing(
         label = "contextRingColor"
     )
 
-    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(size)) {
-            val strokePx = strokeWidth.toPx()
-            val inset = strokePx / 2f
-            val arcSize = Size(
-                width = (this.size.width - strokePx).coerceAtLeast(0f),
-                height = (this.size.height - strokePx).coerceAtLeast(0f)
-            )
-            val topLeft = Offset(inset, inset)
-            val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
-
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = stroke
-            )
-            val sweep = animatedFraction.coerceIn(0f, 1f) * 360f
-            if (sweep > 0.1f) {
-                drawArc(
-                    color = animatedColor,
-                    startAngle = -90f,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = stroke
+    Box(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
+                val strokePx = strokeWidth.toPx()
+                val inset = strokePx / 2f
+                val arcSize = Size(
+                    width = (this.size.width - strokePx).coerceAtLeast(0f),
+                    height = (this.size.height - strokePx).coerceAtLeast(0f)
                 )
+                val topLeft = Offset(inset, inset)
+                val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                onDrawBehind {
+                    drawArc(
+                        color = trackColor,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = stroke
+                    )
+                    val sweep = animatedFraction.coerceIn(0f, 1f) * 360f
+                    if (sweep > 0.1f) {
+                        drawArc(
+                            color = animatedColor,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = stroke
+                        )
+                    }
+                }
             }
-        }
-    }
+    )
 }
