@@ -13,7 +13,6 @@ import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
 import dev.dshn.app.data.resolveIsZhLocale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +40,6 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.util.Base64
 import java.util.UUID
 
 /**
@@ -1832,14 +1830,8 @@ class RuntimeSessionCoordinator(
             // Pictures restored from history carry only DSH's attachment reference: read their bytes first.
             val sid = _activeSessionId.value
             scope.launch {
-                val loaded = shown.map { img ->
-                    if (img.base64Data.isNotBlank()) {
-                        img
-                    } else {
-                        val bytes = img.attachmentRef?.let { loadAttachmentImage(it) }
-                        bytes?.let { img.copy(base64Data = Base64.getEncoder().encodeToString(it)) }
-                    }
-                }
+                // scope is Main.immediate; the read and the base64 (up to 4 MiB per picture) run on Default.
+                val loaded = fillHistoryImageData(shown) { loadAttachmentImage(it) }
                 if (_activeSessionId.value != sid || _streaming.value || _sessionBusy.value || _messages.value !== before) {
                     return@launch
                 }
@@ -1860,14 +1852,12 @@ class RuntimeSessionCoordinator(
         resendLastPrompt(last, before, lastUserIdx, shown.filter { it.base64Data.isNotBlank() })
     }
 
-    /** Bytes of a picture restored from session history, read through the session bridge; null on failure. */
-    suspend fun loadAttachmentImage(refJson: String): ByteArray? = try {
-        runtimeController.readAttachmentImageFromBridge(refJson)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Throwable) {
-        null
-    }
+    /**
+     * Bytes of a picture restored from session history, read through the session bridge; null on failure,
+     * including the 10 s service-bind timeout (otherwise it would surface as a silent cancellation).
+     */
+    suspend fun loadAttachmentImage(refJson: String): ByteArray? =
+        nullOnFailure { runtimeController.readAttachmentImageFromBridge(refJson) }
 
     private fun resendLastPrompt(
         last: String,

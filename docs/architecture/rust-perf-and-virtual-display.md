@@ -140,10 +140,12 @@ OriginOS（vivo / iQOO）禁用了 `settings put global overlay_display_devices`
 
 ### 6.2 Android 16 实机：`vivo V2352A`（iQOO Z9 Turbo，Android 16 / API 36）
 
+> **2026-12-09 更正**：APK 和 DEX 两行原先写的 `120.10 MB`、`1 DEX / 3.02 MB`（`-94.5%`）与归档的原始输出对不上，已改成 [`apk-size-breakdown.txt`](../device-tests/2026-11-27-vivo-v2618a-android17/apk-size-breakdown.txt)（2026-11-27 的 `devRelease` 包；包体大小与机型无关）里的数字。本表其余各行（旧版 Debug 对照、冷启动、内存、极速直连、后台虚拟屏）在 `docs/device-tests/` 里没有对应的原始输出留档，引用前请先复测。
+
 | 指标 | 旧版 Debug | 新版 `v0.4.0-perf`（R8 `devRelease`） | 变化 |
 |---|---|---|---|
-| **APK 体积** | `179.99 MB` | **`120.10 MB`**（最新全功能 `devRelease` 见 `docs/device-tests/`） | **-54~60 MB** |
-| **DEX 体积与数量** | `13 DEX` / `54.71 MB` | **`1 DEX` / `3.02 MB`** | **-94.5%** |
+| **APK 体积** | `179.99 MB` | **`120.28 MB`**（其中离线环境包 `114.83 MB`） | **-54~60 MB** |
+| **DEX 体积与数量** | `13 DEX` / `54.71 MB` | **`1 DEX` / `3.26 MB`** | **-94.0%** |
 | **冷启动 `MainActivity`** | `522 ms`（中位） | **`237 ms`–`256 ms`** | **>2× 提速** |
 | **主进程内存 `TOTAL PSS`** | — | **`73.4 MB`**（Dalvik Heap `3.2 MB`；`:runtime` `9.5 MB`） | 极低常驻内存 |
 | **极速直连可用时间** | 需等容器 | **`0.25 s`**（`libdshn_core.so` 在 `+126 ms` 加载完成） | 几乎零等待 |

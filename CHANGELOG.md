@@ -6,14 +6,15 @@
 - History used to show `[Image: image/jpeg]` text for every earlier picture: DSH keeps only the durable attachment reference (`sha256:` id + type / bytes / width / height) in the session file and stores the picture under `DSH_HOME/attachments/v1`.
 - New read-only session-bridge RPC `attachments.image`: validates the reference, then calls DSH's `AttachmentStore.readImage()` (which re-verifies the sha256 and the declared type / size / dimensions) and returns base64. References claiming more than 16 MiB are refused before reading. New AIDL method `readAttachmentImageFromBridge`; large replies still travel through `LargePayloadXfer`.
 - `SurfaceHistoryFold` keeps valid references as `HistoryTurn.images` instead of text. Image-only messages now get their own bubble; invalid references still show `[Image: mime]`; `file` blocks show `[File: name]` instead of raw JSON.
-- Thumbnails load on demand (at most two pictures in flight), cached by reference (it carries the content hash); a picture DSH can no longer read shows an "Image unavailable" tile.
-- Regenerate reads the history pictures back before resending; if any of them cannot be read it is cancelled with a banner instead of silently resending without the picture.
+- Thumbnails load on demand (at most two pictures in flight), cached by reference (it carries the content hash). A picture that cannot be read — DSH no longer has it, it fails DSH's verification, or the runtime service does not connect within 10 s — shows a broken-image tile ("Image unavailable").
+- Regenerate reads the history pictures back (off the main thread) before resending; if any of them cannot be read it is cancelled with a banner instead of silently resending without the picture.
 
 ### Fixed — One loopback host list everywhere (review item R2, same change as RC 0.4.0-rc.5)
 - `isLoopbackHost()` accepted all of 127.0.0.0/8, `*.localhost` and the long IPv6 form, while `network_security_config.xml` (cleartext) and the container `NO_PROXY` only covered `localhost` / `127.0.0.1` / `::1`. All three now use `LOOPBACK_HOSTS` (`localhost`, `127.0.0.1`, `::1`; `localhost` no longer includes subdomains). `LoopbackThirdPartyTest` parses the XML and checks the `NO_PROXY` merge against the same list.
+- Behaviour change: a provider saved with another 127.x address, a `*.localhost` name or `[0:0:0:0:0:0:0:1]` is no longer treated as local — it gets no `dshn-local` placeholder key (so it stays inactive without a real key) and a bare `127.0.1.1:port` is no longer auto-prefixed with `http://`. Use `127.0.0.1`, `localhost` or `[::1]`.
 
 ### Docs & cleanup
-- PROJECT.md: 6-digit Wireless Debugging pairing is implemented since `9927f5d`; V2618A numbers now match the archived raw records; unverifiable "196 packages / 79.5 MB" removed. `rust-perf-and-virtual-display.md` §6.1 corrected the same way as on RC.
+- PROJECT.md: 6-digit Wireless Debugging pairing is implemented since `9927f5d`; V2618A numbers now match the archived raw records; unverifiable "196 packages / 79.5 MB" removed. `rust-perf-and-virtual-display.md` §6.1 and §6.2 corrected the same way as on RC.
 - Removed the unused `UiStrings.tab*` fields.
 
 ## 0.5.0-alpha.2 (2026-12-05, preview/dsh-0.2.3-alpha.3 · DSH 0.2.3-alpha.3)
