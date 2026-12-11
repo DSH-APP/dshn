@@ -955,7 +955,7 @@ class EnvManager(
             detail = when {
                 nodeVer.isNotEmpty() && nodeCompat -> "$nodeVer (>= $MIN_NODE_VERSION)"
                 nodeVer.isNotEmpty() -> "$nodeVer (requires >= $MIN_NODE_VERSION for DSH $TARGET_DSH_VERSION)"
-                else -> "exit=${nodeRes.exitCode} ${nodeRes.stderr.take(120)}"
+                else -> formatSelfTestExitFailure(nodeRes.exitCode, nodeRes.stderr)
             }
         )
 
@@ -969,7 +969,7 @@ class EnvManager(
             detail = if (dshRes.exitCode == 0) {
                 "dsh=$dshPkgVer (target $TARGET_DSH_VERSION), bridge syntax OK"
             } else {
-                "exit=${dshRes.exitCode} ${dshRes.stderr.take(120)}"
+                formatSelfTestExitFailure(dshRes.exitCode, dshRes.stderr)
             }
         )
 
@@ -995,7 +995,7 @@ class EnvManager(
         checks += SelfTestCheck(
             name = "node_pty",
             passed = ptyRes.exitCode == 0 && ptyRes.stdout.contains("PTY_LOAD_OK"),
-            detail = if (ptyRes.stdout.contains("PTY_LOAD_OK")) "node-pty spawn available" else "exit=${ptyRes.exitCode} ${ptyRes.stderr.take(120)}"
+            detail = if (ptyRes.stdout.contains("PTY_LOAD_OK")) "node-pty spawn available" else formatSelfTestExitFailure(ptyRes.exitCode, ptyRes.stderr)
         )
 
         val dnsRes = runner("/opt/node24/bin/node", arrayOf(
@@ -1005,7 +1005,7 @@ class EnvManager(
         checks += SelfTestCheck(
             name = "dns_deepseek_api",
             passed = dnsRes.exitCode == 0,
-            detail = if (dnsRes.exitCode == 0) "resolved ${dnsRes.stdout.trim()}" else "exit=${dnsRes.exitCode} ${dnsRes.stderr.take(120)}"
+            detail = if (dnsRes.exitCode == 0) "resolved ${dnsRes.stdout.trim()}" else formatSelfTestExitFailure(dnsRes.exitCode, dnsRes.stderr)
         )
 
         val allOk = checks.all { it.passed }
@@ -1281,6 +1281,16 @@ function compileResolution(resolution) {
                 namePath == null || !namePath.startsWith("/") || pathExists(namePath)
             }
             return (header + keptBlocks.flatten()).joinToString("\n")
+        }
+
+        fun formatSelfTestExitFailure(exitCode: Int, stderr: String): String {
+            val snippet = stderr.trim().take(120)
+            return if (exitCode == RuntimeSupervisor.EXIT_CODE_SIGSYS) {
+                val base = "exit=159 (SIGSYS: 被 Android seccomp 拦截)"
+                if (snippet.isEmpty()) base else "$base $snippet"
+            } else {
+                if (snippet.isEmpty()) "exit=$exitCode" else "exit=$exitCode $snippet"
+            }
         }
 
         fun isNodeVersionCompatible(versionText: String): Boolean {

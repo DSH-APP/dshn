@@ -2,7 +2,7 @@
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
 > 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-08（`feat/rust-perf-engine` / **`v0.4.0-rc.4`** 修复 Android 11–17 无线 ADB `CMD_STLS` STARTTLS 协议升级与 Conscrypt `chooseEngineClientAlias()` mTLS 证书选择、支持 NSD 端口漂移自动重发现与容错重试，已在 vivo V2618A Android 17 真机完成 `transport=TLS` 握手与多条 `device_adb_exec` 实测；叠加 `v0.4.0-rc.3` 离线内置 `pnpm 10.34.9`、本地插件导入加固、上下文详情 `tok/s` 与 Stitch 二级页面重构；与 `preview/dsh-0.2.3-alpha.3` 双渠道独立签名共存；最新真机基准与审查见 [2026-12-02 vivo V2352A 性能报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md) 与 [0.4.0-rc.1 审查报告](docs/reviews/2026-12-02-rc-0.4.0-rc.1.md)）。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-11（`feat/rust-perf-engine` / **`v0.4.0-rc.5`** 落地 Android 11–14 容器 `exit=159 (SIGSYS / clone3)` 修复：`bxroot` `libbxroot-runtime.so` 新增 `BXROOT_PATCH_CLONE3=1` 将内联 `clone3(435)` 中和为 `MOV_X0_ENOSYS` 并拦截 `syscall(435)`，DSHN `ContainerLauncher` 在 `SDK < 35` 自动启用并注入 `UV_USE_IO_URING=0`，`RuntimeSupervisor` / `EnvManager` 补齐 `exit=159` 诊断与防重启循环；叠加 `v0.4.0-rc.4` 无线 ADB `CMD_STLS` + Conscrypt mTLS 修复与 `v0.4.0-rc.3` 内置 `pnpm 10.34.9` / `tok/s` / Stitch 二级页重构；与 `preview/dsh-0.2.3-alpha.3` 双渠道独立签名共存）。
 
 ---
 
@@ -245,6 +245,7 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 
 | 项 | 状态 | 处置 |
 |---|---|---|
+| Android 11–14 容器 `exit=159 (SIGSYS)` | ✅ 已修复（`0.4.0-rc.5`，容器 `QEMU_STRACE` 实证 `clone3/435=0`，待 Android 14 真机反馈闭环） | 已按 1A+2A 策略落地：`bxroot` 新增 `BXROOT_PATCH_CLONE3=1`（`483193e`，`libbxroot-runtime.so` 重编并 16 KB 验签）+ DSHN 在 `SDK < 35` 自动启用并补齐 `exit=159` 诊断与 `UV_USE_IO_URING=0`；详见 [docs/reviews/2026-12-08-android11-14-sigsys-159-clone3-analysis.md](docs/reviews/2026-12-08-android11-14-sigsys-159-clone3-analysis.md) |
 | ACP 原生识图（`imagePrompt=true`） | ✅ 已可用 | `0.4.0-rc.1` 与 `0.5.0-alpha.1` 均已打通新版 `AttachSheet` 相册/相机上传与 DSH ACP 原生识图（实机验证 `imagePrompt=true, httpMcp=true`）；音频/语音能力仅保留在 `preview/dsh-0.2.3-alpha.3` |
 | ACP Slim 裁剪范围 | 已知（刻意取舍） | 内置离线包裁剪了 196 个桌面/Web/语音/Office 包（含 `libreoffice-kit-wasm`、`sherpa-onnx`）以节省 `79.5 MB` 体积；如需完整 npm 包可在环境页重装或按需安装插件 |
 | `profile-resolution` 启动优化 | 已知（可控） | `EnvManager` 对 `@deepseek-ai/dsh-app-boot` 做 1 处幂等 MIT 启动热优化，上游变更时自动跳过，不阻塞升级 |

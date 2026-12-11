@@ -269,7 +269,12 @@ class RuntimeSupervisor(
             },
             onStreamClosed = { err ->
                 if (!stopRequested.get()) {
-                    handleUnexpectedProcessExit("ACP stdout closed: ${err?.message ?: "EOF"}")
+                    val exitCode = waitBrieflyForExitCode(proc)
+                    val exitSuffix = exitCode?.let { " (exit=$it)" }.orEmpty()
+                    handleUnexpectedProcessExit(
+                        reason = "ACP stdout closed: ${err?.message ?: "EOF"}$exitSuffix",
+                        exitCode = exitCode
+                    )
                 }
             },
             onSessionUpdate = { upd ->
@@ -298,9 +303,11 @@ class RuntimeSupervisor(
             val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
             appendLog("[acp] initialize ok: agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
         } catch (t: Throwable) {
-            appendLog("[acp] initialize failed: ${t.message}")
-            doStopLocked("ACP initialize failed: ${t.message}")
-            updateState(RuntimeLifecycleState.ERROR, "ACP initialize failed: ${t.message}")
+            val exitCode = waitBrieflyForExitCode(proc)
+            val detailMsg = formatInitFailure(t.message, exitCode)
+            appendLog("[acp] initialize failed: $detailMsg")
+            doStopLocked("ACP initialize failed: $detailMsg")
+            updateState(RuntimeLifecycleState.ERROR, "ACP initialize failed: $detailMsg")
             return
         }
 
@@ -344,7 +351,11 @@ class RuntimeSupervisor(
                 val proc = process
                 val alive = proc != null && proc.isAlive
                 if (!alive) {
-                    handleUnexpectedProcessExit("Container process terminated unexpectedly (exit=${runCatching { proc?.exitValue() }.getOrNull()})")
+                    val exitCode = runCatching { proc?.exitValue() }.getOrNull()
+                    handleUnexpectedProcessExit(
+                        reason = "Container process terminated unexpectedly (exit=$exitCode)",
+                        exitCode = exitCode
+                    )
                     break
                 }
                 val pingOk = bridgeClient.ping(timeoutMs = 2_500)
@@ -356,7 +367,16 @@ class RuntimeSupervisor(
         }
     }
 
-    private fun handleUnexpectedProcessExit(reason: String) {
+    private fun waitBrieflyForExitCode(proc: Process): Int? {
+        runCatching {
+            if (proc.isAlive) {
+                proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+        return runCatching { proc.exitValue() }.getOrNull()
+    }
+
+    private fun handleUnexpectedProcessExit(reason: String, exitCode: Int? = null) {
         if (!restartScheduled.compareAndSet(false, true)) return
         scope.launch {
             startStopMutex.withLock {
@@ -379,6 +399,14 @@ class RuntimeSupervisor(
                 }
 
                 cleanupProcessHandles()
+
+                if (isSeccompSigsysExit(exitCode)) {
+                    val diag = formatSeccompSigsysReason(reason, exitCode!!)
+                    appendLog("[watchdog] Non-transient SIGSYS detected; skipping auto-restart: $diag")
+                    updateState(RuntimeLifecycleState.ERROR, diag)
+                    restartScheduled.set(false)
+                    return@withLock
+                }
 
                 val settings = settingsStore.current()
                 if (!settings.autoRestartRuntime) {
@@ -1032,5 +1060,22 @@ class RuntimeSupervisor(
                 true
             }
         }.getOrDefault(false)
+
+        internal const val EXIT_CODE_SIGSYS = 159
+
+        internal fun isSeccompSigsysExit(exitCode: Int?): Boolean = exitCode == EXIT_CODE_SIGSYS
+
+        internal fun formatSeccompSigsysReason(reason: String, exitCode: Int): String =
+            "容器进程被系统 seccomp 拦截 (exit=$exitCode / SIGSYS)，已停止自动重试 ($reason)"
+
+        internal fun formatInitFailure(errorMessage: String?, exitCode: Int?): String {
+            val base = errorMessage?.takeIf { it.isNotBlank() } ?: "unknown error"
+            return when {
+                isSeccompSigsysExit(exitCode) ->
+                    "容器进程被系统 seccomp 拦截 (exit=$exitCode / SIGSYS): $base"
+                exitCode != null -> "$base (exit=$exitCode)"
+                else -> base
+            }
+        }
     }
 }

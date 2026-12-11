@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0-rc.5 (2026-12-11, feat/rust-perf-engine · DSH 0.2.2-rc.5)
+
+### Fixed — Android 11–14 (API 30–34) Container `exit=159 (SIGSYS / clone3)` Crash & Runtime Diagnostics
+- **`bxroot` Opt-In `clone3(435) -> -ENOSYS` Fallback (`libbxroot-runtime.so`, `ContainerLauncher`)**:
+  - Fixed a fatal compatibility bug affecting **Android 11–14 (API 30–34)** devices (reported on `vivo V2136A` / Android 14 and earlier Android 11 tablet) where `node -v` succeeded but every JS/DSH process (`node --check`, `node-pty`, `dns`, `dsh --profile acp`) died immediately with `exit=159 (128 + SIGSYS)`.
+  - Root cause: AOSP only added `clone3(435)` to `SECCOMP_ALLOWLIST_COMMON.TXT` starting in Android 15 (API 35). On Android 11–14, `SECCOMP_RET_TRAP` kills glibc 2.39 `pthread_create()` while signals (including `SIGSYS`) are masked by internal inline `rt_sigprocmask`.
+  - Updated `bxroot` (`livepatch.c` + `syscall_guard.c`, commit `483193e`, rebuilt on Ubuntu 24.04 ARM64 via `BUILD_RUNTIME.sh -O2`, 16 KB aligned, 23/23 D4 symbols) with opt-in **`BXROOT_PATCH_CLONE3=1`** that neutralizes glibc's inline `clone3(435)` `svc #0` to `MOV_X0_ENOSYS` (`0x928004a0` = `mov x0, #-38`) and returns `-1/ENOSYS` for `syscall(435)`, causing glibc `pthread_create()` and `posix_spawn()` to fall back cleanly to allowlisted `clone(2)`.
+  - `ContainerLauncher` automatically enables `BXROOT_PATCH_CLONE3=1` when `Build.VERSION.SDK_INT < 35` (zero behavioral change on Android 15–17) and injects defensive `UV_USE_IO_URING=0`.
+  - Verified in ARM64 Ubuntu 24.04 Docker with live in-memory instruction check (`0xeb9e4`: `0xd4000001 -> 0x928004a0`) and `QEMU_STRACE=1` across C pthreads/`posix_spawn`, Node `v24.22.3` (`--check`, `node-pty`, `worker_threads`, `child_process`), and DSH `0.2.2-rc.5` (`clone3/435` syscalls reduced to `0`, all passing `exit=0`).
+- **Clearer `SIGSYS (159)` Failure Reporting (`RuntimeSupervisor`, `EnvManager`)**:
+  - `RuntimeSupervisor` now captures the child container's actual exit code on `initialize()` failure / unexpected EOF, logs it explicitly, and immediately halts pointless crash-loop retries when `exit=159 (SIGSYS)` is detected.
+  - `EnvManager.runSelfTest()` annotates `exit=159` with `(SIGSYS: 被 Android seccomp 拦截)`.
+
 ## 0.4.0-rc.4 (2026-12-08, feat/rust-perf-engine · DSH 0.2.2-rc.5)
 
 ### Fixed — Android 11–17 Wireless ADB (`_adb-tls-connect._tcp.`) Handshake & Auto-Rediscovery

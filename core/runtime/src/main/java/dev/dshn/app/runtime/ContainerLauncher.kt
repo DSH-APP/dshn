@@ -1,6 +1,7 @@
 package dev.dshn.app.runtime
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -132,6 +133,11 @@ class ContainerLauncher(private val context: Context) {
             val key = runCatching { keyFile.readText().trim() }.getOrDefault("")
             if (key.isNotEmpty()) put("DEEPSEEK_API_KEY", key)
         }
+        // Defensive belt-and-suspenders alongside bxroot syscall_guard: avoid libuv io_uring probes on Android.
+        put("UV_USE_IO_URING", "0")
+        if (shouldPatchClone3ForSdk(Build.VERSION.SDK_INT)) {
+            put("BXROOT_PATCH_CLONE3", "1")
+        }
         putAll(extraEnv)
 
         // Ensure local loopback targets (e.g. on-device third-party OpenAI servers) always bypass
@@ -234,5 +240,14 @@ class ContainerLauncher(private val context: Context) {
 
     companion object {
         private const val TAG = "DSHN-Container"
+
+        /**
+         * AOSP added `clone3(435)` to `SECCOMP_ALLOWLIST_COMMON.TXT` starting in Android 15 (API 35).
+         * On Android 11–14 (API 30–34), `SECCOMP_RET_TRAP` kills glibc `pthread_create()` with
+         * `SIGSYS` (`exit=159`) while signals are masked; opt into `bxroot`'s `MOV_X0_ENOSYS`
+         * livepatch so glibc falls back cleanly to allowlisted `clone(2)`.
+         */
+        internal fun shouldPatchClone3ForSdk(sdkInt: Int): Boolean =
+            sdkInt in 1 until 35
     }
 }
