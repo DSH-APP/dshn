@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
@@ -56,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +98,7 @@ internal fun SessionDrawer(
     vm: ChatViewModel,
     activeId: String?,
     activeTitle: String,
+    activePreview: String? = null,
     sessionBusy: Boolean,
     sessionsAwaitingInput: Set<String>,
     onNewChat: () -> Unit,
@@ -137,7 +138,10 @@ internal fun SessionDrawer(
         val q = query.trim().lowercase()
         if (q.isEmpty()) visiblePool
         else visiblePool.filter {
-            (it.title ?: "").lowercase().contains(q) || it.id.lowercase().contains(q) || (it.cwd ?: "").lowercase().contains(q)
+            (it.title ?: "").lowercase().contains(q) ||
+                (it.preview ?: "").lowercase().contains(q) ||
+                it.id.lowercase().contains(q) ||
+                (it.cwd ?: "").lowercase().contains(q)
         }
     }
     val groups = groupSessionsByDay(filtered)
@@ -256,7 +260,8 @@ internal fun SessionDrawer(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (loading && sessions.isEmpty()) {
                     item(key = "sessions_skeleton") {
@@ -292,11 +297,12 @@ internal fun SessionDrawer(
                     }
                     itemsIndexed(items, key = { _, s -> s.id }, contentType = { _, _ -> "session" }) { _, item ->
                         val isArchived = item.id in archivedIds
+                        val latestIsArchived by rememberUpdatedState(isArchived)
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
                                 if (value == SwipeToDismissBoxValue.EndToStart) {
                                     DshnHaptics.confirm(drawerView)
-                                    vm.setSessionArchived(item.id, !isArchived)
+                                    vm.setSessionArchived(item.id, !latestIsArchived)
                                 }
                                 false
                             }
@@ -311,32 +317,34 @@ internal fun SessionDrawer(
                                 fadeOutSpec = null
                             ),
                             backgroundContent = {
-                                val bgColor = if (isArchived) semantic.successContainer else semantic.warningContainer
-                                val fgColor = if (isArchived) semantic.onSuccessContainer else semantic.onWarningContainer
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .fillMaxHeight()
-                                        .clip(DshnShape.M)
-                                        .background(bgColor)
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (shouldShowSwipeArchiveBackground(dismissState.dismissDirection)) {
+                                    val bgColor = if (isArchived) semantic.successContainer else semantic.warningContainer
+                                    val fgColor = if (isArchived) semantic.onSuccessContainer else semantic.onWarningContainer
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight()
+                                            .clip(DshnShape.M)
+                                            .background(bgColor)
+                                            .padding(horizontal = 16.dp),
+                                        contentAlignment = Alignment.CenterEnd
                                     ) {
-                                        Icon(
-                                            imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                            contentDescription = null,
-                                            tint = fgColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (isArchived) tr("移出归档", "Unarchive") else tr("归档", "Archive"),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = fgColor
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                                contentDescription = null,
+                                                tint = fgColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (isArchived) tr("移出归档", "Unarchive") else tr("归档", "Archive"),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = fgColor
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -346,6 +354,7 @@ internal fun SessionDrawer(
                                 isActive = item.id == activeId,
                                 isArchived = isArchived,
                                 activeTitle = activeTitle,
+                                activePreview = activePreview,
                                 enabled = !sessionBusy,
                                 awaitingInput = item.id in sessionsAwaitingInput,
                                 onOpen = { onOpenSession(item) },
@@ -466,10 +475,11 @@ private fun groupSessionsByDay(items: List<SessionSummaryItem>): List<Pair<Strin
             today to mutableListOf(), yesterday to mutableListOf(), week to mutableListOf(), earlier to mutableListOf()
         )
         for (s in items) {
+            val ts = if (s.updatedAt > 0L) s.updatedAt else s.createdAt
             val key = when {
-                s.createdAt >= startToday -> today
-                s.createdAt >= startYesterday -> yesterday
-                s.createdAt >= startWeek -> week
+                ts >= startToday -> today
+                ts >= startYesterday -> yesterday
+                ts >= startWeek -> week
                 else -> earlier
             }
             buckets.getValue(key).add(s)
@@ -478,12 +488,50 @@ private fun groupSessionsByDay(items: List<SessionSummaryItem>): List<Pair<Strin
     }
 }
 
+internal fun shouldShowSwipeArchiveBackground(direction: SwipeToDismissBoxValue): Boolean =
+    direction == SwipeToDismissBoxValue.EndToStart
+
+internal fun resolveSessionRowPreview(
+    title: String,
+    itemPreview: String?,
+    isActive: Boolean,
+    activePreview: String?
+): String? {
+    val fallbackPreview = if (isActive) activePreview?.trim()?.takeIf { it.isNotEmpty() } else null
+    val candidate = itemPreview?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackPreview ?: return null
+    val titleNorm = title.trimEnd('…').replace(Regex("\\s+"), " ").trim().lowercase()
+    val candNorm = candidate.trimEnd('…').replace(Regex("\\s+"), " ").trim().lowercase()
+    if (candNorm.isEmpty()) return null
+    if (titleNorm.isNotEmpty() && (candNorm == titleNorm || titleNorm.startsWith(candNorm))) return null
+    if (titleNorm.isNotEmpty() && candNorm.startsWith(titleNorm) && candNorm.length <= titleNorm.length + 6) return null
+    return candidate
+}
+
+internal fun formatSessionRowMeta(
+    cwd: String?,
+    timestampLabel: String?,
+    messageCount: Int,
+    msgCountLabel: (Int) -> String
+): String = buildList {
+    val cleanCwd = cwd?.trim().orEmpty()
+    if (cleanCwd.isNotEmpty() && cleanCwd != "/root" && cleanCwd != "/") {
+        add(cleanCwd)
+    }
+    if (!timestampLabel.isNullOrBlank()) {
+        add(timestampLabel)
+    }
+    if (messageCount > 0) {
+        add(msgCountLabel(messageCount))
+    }
+}.joinToString(" · ")
+
 @Composable
 private fun SessionRow(
     item: SessionSummaryItem,
     isActive: Boolean,
     isArchived: Boolean,
     activeTitle: String,
+    activePreview: String?,
     enabled: Boolean,
     awaitingInput: Boolean,
     onOpen: () -> Unit,
@@ -494,9 +542,39 @@ private fun SessionRow(
 ) {
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     var menu by remember { mutableStateOf(false) }
-    val title = item.title?.takeIf { it.isNotBlank() }
-        ?: if (isActive) activeTitle else null
-        ?: if (item.createdAt > 0) tr("对话 ", "Chat ") + timeFmt.format(Date(item.createdAt)) else tr("未命名对话", "Untitled chat")
+    val displayTs = if (item.updatedAt > 0L) item.updatedAt else item.createdAt
+    val timeLabel = if (displayTs > 0L) timeFmt.format(Date(displayTs)) else null
+    val newChatPlaceholder = tr("新对话", "New chat")
+    val emptyChatLabel = tr("空白对话", "Empty chat")
+    val chatPrefix = tr("对话 ", "Chat ")
+    val untitledLabel = tr("未命名对话", "Untitled chat")
+    val msgCountSuffix = tr(" 条消息", " msgs")
+    val activeCandidateTitle = if (isActive) {
+        activeTitle.takeIf { it.isNotBlank() && it != newChatPlaceholder }
+    } else {
+        null
+    }
+    val title: String = item.title?.takeIf { it.isNotBlank() }
+        ?: activeCandidateTitle
+        ?: if (item.messageCount == 0 && item.preview.isNullOrBlank()) {
+            if (isActive) newChatPlaceholder else emptyChatLabel
+        } else if (timeLabel != null) {
+            chatPrefix + timeLabel
+        } else {
+            untitledLabel
+        }
+    val preview = resolveSessionRowPreview(
+        title = title,
+        itemPreview = item.preview,
+        isActive = isActive,
+        activePreview = activePreview
+    )
+    val metaText = formatSessionRowMeta(
+        cwd = item.cwd,
+        timestampLabel = timeLabel,
+        messageCount = item.messageCount,
+        msgCountLabel = { n -> "$n$msgCountSuffix" }
+    ).ifBlank { item.cwd ?: "/root" }
     val semantic = LocalDshnColors.current
     val rowInteraction = remember { MutableInteractionSource() }
     Surface(
@@ -504,31 +582,53 @@ private fun SessionRow(
         enabled = enabled,
         interactionSource = rowInteraction,
         shape = DshnShape.M,
-        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = if (isActive) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f))
+        } else {
+            BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.72f))
+        },
         modifier = Modifier
             .fillMaxWidth()
             .pressFeedback(rowInteraction, DshnMotion.PressScaleLarge)
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 9.dp, bottom = 9.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (preview != null) {
+                    Text(
+                        preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    buildString {
-                        append(item.cwd ?: "/root")
-                        if (item.createdAt > 0) append(" · ").append(timeFmt.format(Date(item.createdAt)))
-                    },
+                    metaText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

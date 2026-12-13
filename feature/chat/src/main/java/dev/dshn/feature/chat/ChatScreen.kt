@@ -271,8 +271,16 @@ fun ChatScreen(
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     val title = sessions.firstOrNull { it.id == sessionId }?.title?.takeIf { it.isNotBlank() }
-        ?: messages.firstOrNull { it.role == "user" }?.text?.lineSequence()?.firstOrNull()?.take(40)
+        ?: messages.firstOrNull { it.role == "user" }?.text?.lineSequence()?.firstOrNull()?.take(48)
         ?: tr("新对话", "New chat")
+    val activePreview = remember(messages) {
+        messages.asReversed()
+            .firstOrNull { (it.role == "assistant" || it.role == "user") && it.text.isNotBlank() }
+            ?.text
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(84)
+    }
 
     val usable = runtimeStatus.state == RuntimeLifecycleState.HEALTHY || runtimeStatus.state == RuntimeLifecycleState.DEGRADED
     val fastChatReady = (hasApiKey || hasThirdParty) && !readOnly && !usable && vm.nativeFastChatAvailable
@@ -287,6 +295,7 @@ fun ChatScreen(
                 vm = vm,
                 activeId = sessionId,
                 activeTitle = title,
+                activePreview = activePreview,
                 sessionBusy = sessionBusy,
                 sessionsAwaitingInput = sessionsAwaitingInput,
                 onNewChat = {

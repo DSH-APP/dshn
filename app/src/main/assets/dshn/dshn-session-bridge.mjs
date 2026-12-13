@@ -203,6 +203,242 @@ function extractLastTurnUsage(events) {
   return null;
 }
 
+const FAST_CHAT_HANDOFF_PREFIX = "[DSHN_FAST_CHAT_HANDOFF_V1";
+const FAST_CHAT_LATEST_MARKER = "[DSHN_LATEST_USER_MESSAGE]";
+
+function truncateCodePoints(text, maxCodePoints) {
+  if (typeof text !== "string" || !text) return "";
+  let count = 0;
+  let end = 0;
+  for (const cp of text) {
+    if (count >= maxCodePoints) {
+      return `${text.slice(0, end).trimEnd()}…`;
+    }
+    count += 1;
+    end += cp.length;
+  }
+  return text;
+}
+
+export function cleanSessionSnippet(raw, maxCodePoints = 80) {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu, " ")
+    .replace(/```[a-zA-Z0-9_-]*\s*/g, " ")
+    .replace(/```/g, " ")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s+|[-*+]\s+)/gm, "")
+    .replace(/\*\*|__|~~|`/g, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!cleaned) return "";
+  return truncateCodePoints(cleaned, maxCodePoints);
+}
+
+export function extractTitleText(rawTitle) {
+  let candidate = null;
+  if (typeof rawTitle === "string") {
+    candidate = rawTitle;
+  } else if (rawTitle && typeof rawTitle === "object") {
+    // DSH @deepseek-ai/dsh-session-title SessionTitleSnapshot stores the string under `.title`.
+    if (typeof rawTitle.title === "string") {
+      candidate = rawTitle.title;
+    } else if (typeof rawTitle.text === "string") {
+      candidate = rawTitle.text;
+    }
+  }
+  if (!candidate) return null;
+  const trimmed = cleanSessionSnippet(candidate, 60);
+  if (!trimmed || trimmed.startsWith(FAST_CHAT_HANDOFF_PREFIX)) return null;
+  return trimmed;
+}
+
+export function unpackFastChatHandoffText(raw) {
+  if (typeof raw !== "string" || !raw.startsWith(FAST_CHAT_HANDOFF_PREFIX)) return null;
+  const markerIdx = raw.indexOf(FAST_CHAT_LATEST_MARKER);
+  if (markerIdx < 0) return null;
+  const latestUserMessage = raw.slice(markerIdx + FAST_CHAT_LATEST_MARKER.length).trim();
+  const priorTurns = [];
+  const fenceStart = raw.indexOf("```json");
+  if (fenceStart >= 0 && fenceStart < markerIdx) {
+    const jsonStart = raw.indexOf("\n", fenceStart);
+    const fenceEnd = jsonStart >= 0 ? raw.indexOf("```", jsonStart + 1) : -1;
+    if (jsonStart >= 0 && fenceEnd > jsonStart && fenceEnd < markerIdx) {
+      try {
+        const parsed = JSON.parse(raw.slice(jsonStart + 1, fenceEnd).trim());
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (
+              item &&
+              (item.role === "user" || item.role === "assistant") &&
+              typeof item.text === "string" &&
+              item.text.trim()
+            ) {
+              priorTurns.push({ role: item.role, text: item.text.trim() });
+            }
+          }
+        }
+      } catch {}
+    }
+  }
+  if (priorTurns.length === 0 && !latestUserMessage) return null;
+  return { priorTurns, latestUserMessage };
+}
+
+function extractMessageContentParts(content, includeOnlyTextBlocks = false) {
+  const texts = [];
+  let imageCount = 0;
+  let toolCount = 0;
+  if (typeof content === "string") {
+    if (content.trim()) texts.push(content);
+    return { text: texts.join("\n"), imageCount, toolCount };
+  }
+  if (!Array.isArray(content)) {
+    return { text: "", imageCount, toolCount };
+  }
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const type = block.type;
+    if (type === "text" && typeof block.text === "string" && block.text.trim()) {
+      texts.push(block.text);
+    } else if (type === "image") {
+      imageCount += 1;
+    } else if (!includeOnlyTextBlocks && (type === "tool-call" || type === "tool_call")) {
+      toolCount += 1;
+    }
+  }
+  return { text: texts.join("\n"), imageCount, toolCount };
+}
+
+export function summarizeSessionSurface(events) {
+  if (!Array.isArray(events) || events.length === 0) {
+    return {
+      fallbackTitle: null,
+      firstUserText: null,
+      lastUserText: null,
+      firstAssistantText: null,
+      lastAssistantText: null,
+      updatedAt: 0,
+      messageCount: 0,
+    };
+  }
+  let firstUserText = null;
+  let firstUserImageCount = 0;
+  let lastUserText = null;
+  let firstAssistantText = null;
+  let lastAssistantText = null;
+  let updatedAt = 0;
+  let messageCount = 0;
+
+  const recordUserText = (txt, imgCount = 0) => {
+    const cleaned = typeof txt === "string" ? txt.trim() : "";
+    if (!cleaned && imgCount <= 0) return;
+    messageCount += 1;
+    if (cleaned) {
+      if (!firstUserText) firstUserText = cleaned;
+      lastUserText = cleaned;
+    } else if (!firstUserText && firstUserImageCount === 0 && imgCount > 0) {
+      firstUserImageCount = imgCount;
+    }
+  };
+
+  const recordAssistantText = (txt, hasNonText = false) => {
+    const cleaned = typeof txt === "string" ? txt.trim() : "";
+    if (!cleaned && !hasNonText) return;
+    messageCount += 1;
+    if (cleaned) {
+      if (!firstAssistantText) firstAssistantText = cleaned;
+      lastAssistantText = cleaned;
+    }
+  };
+
+  for (const ev of events) {
+    if (!ev || typeof ev !== "object") continue;
+    const evTime = typeof ev.time === "number" && Number.isFinite(ev.time) ? ev.time : 0;
+    const data = ev.data && typeof ev.data === "object" ? ev.data : null;
+    if (!data) continue;
+
+    if (ev.type === "user/message") {
+      const sourceKind = data.source && typeof data.source === "object" ? data.source.kind : null;
+      if (sourceKind != null && sourceKind !== "user" && sourceKind !== "retry") {
+        continue;
+      }
+      const { text, imageCount } = extractMessageContentParts(data.content, true);
+      const handoff = text ? unpackFastChatHandoffText(text) : null;
+      if (handoff) {
+        if (evTime > updatedAt) updatedAt = evTime;
+        for (const prior of handoff.priorTurns) {
+          if (prior.role === "user") recordUserText(prior.text, 0);
+          else if (prior.role === "assistant") recordAssistantText(prior.text, false);
+        }
+        recordUserText(handoff.latestUserMessage, imageCount);
+      } else if (text || imageCount > 0) {
+        if (evTime > updatedAt) updatedAt = evTime;
+        recordUserText(text, imageCount);
+      }
+    } else if (ev.type === "assistant/message") {
+      const msgObj = data.message && typeof data.message === "object" ? data.message : data;
+      const { text, imageCount, toolCount } = extractMessageContentParts(msgObj.content, false);
+      if (text || imageCount > 0 || toolCount > 0) {
+        if (evTime > updatedAt) updatedAt = evTime;
+        recordAssistantText(text, imageCount > 0 || toolCount > 0);
+      }
+    }
+  }
+
+  let fallbackTitle = null;
+  if (firstUserText) {
+    fallbackTitle = cleanSessionSnippet(firstUserText, 48);
+  } else if (firstUserImageCount > 0) {
+    const imgPrefix = firstUserImageCount > 1 ? `[图片 ×${firstUserImageCount}]` : "[图片]";
+    fallbackTitle = firstAssistantText
+      ? `${imgPrefix} ${cleanSessionSnippet(firstAssistantText, 38)}`
+      : imgPrefix;
+  } else if (firstAssistantText) {
+    fallbackTitle = cleanSessionSnippet(firstAssistantText, 48);
+  }
+
+  return {
+    fallbackTitle: fallbackTitle || null,
+    firstUserText,
+    lastUserText,
+    firstAssistantText,
+    lastAssistantText,
+    updatedAt,
+    messageCount,
+  };
+}
+
+function normalizeForCompare(str) {
+  return typeof str === "string"
+    ? str.replace(/…+$/u, "").replace(/\s+/gu, " ").trim().toLowerCase()
+    : "";
+}
+
+export function pickDistinctSessionPreview(title, summary) {
+  if (!summary) return null;
+  const titleNorm = normalizeForCompare(title);
+  const candidates = [
+    summary.lastAssistantText,
+    summary.lastUserText,
+    summary.firstUserText,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const snippet = cleanSessionSnippet(raw, 84);
+    if (!snippet) continue;
+    const snippetNorm = normalizeForCompare(snippet);
+    if (!snippetNorm) continue;
+    if (titleNorm && (snippetNorm === titleNorm || titleNorm.startsWith(snippetNorm))) {
+      continue;
+    }
+    if (titleNorm && snippetNorm.startsWith(titleNorm) && snippetNorm.length <= titleNorm.length + 6) {
+      continue;
+    }
+    return snippet;
+  }
+  return null;
+}
+
 export function apply(ctx) {
   const sockPath = process.env.DSHN_SESSION_BRIDGE_SOCK || "/run/dshn-bridge/session-bridge.sock";
   const logger = ctx.get("logger");
@@ -214,6 +450,16 @@ export function apply(ctx) {
 
   const subscribers = new Set();
   const pendingQuestions = new Map();
+  const sessionSummaryCache = new Map();
+  const MAX_SESSION_SUMMARY_CACHE = 500;
+
+  function cacheSessionSummary(sid, summary) {
+    if (sessionSummaryCache.size >= MAX_SESSION_SUMMARY_CACHE && !sessionSummaryCache.has(sid)) {
+      const oldestKey = sessionSummaryCache.keys().next().value;
+      if (oldestKey !== undefined) sessionSummaryCache.delete(oldestKey);
+    }
+    sessionSummaryCache.set(sid, summary);
+  }
 
   function findAgent(sessionId) {
     const agents = ctx.get("agents");
@@ -593,8 +839,7 @@ export function apply(ctx) {
               const item = settled[i];
               const sid = item.sessionId ?? item.value?.session?.id ?? readableIds[i];
               if (item.status === "fulfilled" && item.value) {
-                const rawTitle = item.value.title;
-                const titleText = typeof rawTitle === "string" ? rawTitle : (rawTitle?.text ?? null);
+                const titleText = extractTitleText(item.value.title);
                 titleMap.set(sid, {
                   title: titleText,
                   corrupt: false,
@@ -609,14 +854,68 @@ export function apply(ctx) {
               }
             }
           }
+
+          // Populate title fallback + 1-line conversation preview without activating any cold session.
+          // Live sessions are read fresh from in-memory logs; cold sessions reuse an in-process cache.
+          const summaryMap = new Map();
+          if (typeof sq.readSurface === "function") {
+            const toFetch = [];
+            const sortedForSummary = [...entries].sort(
+              (a, b) => (b.header?.createdAt || 0) - (a.header?.createdAt || 0)
+            );
+            let coldFetchBudget = 60;
+            for (const entry of sortedForSummary) {
+              const sid = entry.header.id;
+              const titleInfo = titleMap.get(sid);
+              const fmtBad = !isReadableStatus(entry.formatStatus);
+              if (fmtBad || titleInfo?.corrupt) continue;
+              const isLive = Boolean(entry.live || liveIds.has(sid));
+              if (!isLive && sessionSummaryCache.has(sid)) {
+                summaryMap.set(sid, sessionSummaryCache.get(sid));
+              } else if (isLive || coldFetchBudget > 0) {
+                if (!isLive) coldFetchBudget -= 1;
+                toFetch.push({ sid, isLive });
+              }
+            }
+            if (toFetch.length > 0) {
+              const concurrency = 4;
+              let cursor = 0;
+              const worker = async () => {
+                while (cursor < toFetch.length) {
+                  const idx = cursor++;
+                  const { sid } = toFetch[idx];
+                  try {
+                    const surface = await sq.readSurface(sid);
+                    const summary = summarizeSessionSurface(surface?.events);
+                    summaryMap.set(sid, summary);
+                    cacheSessionSummary(sid, summary);
+                  } catch {
+                    // Preserve read-only safety: ignore transient preview failures without flagging healthy rows.
+                  }
+                }
+              };
+              const workers = [];
+              for (let w = 0; w < Math.min(concurrency, toFetch.length); w++) {
+                workers.push(worker());
+              }
+              await Promise.all(workers);
+            }
+          }
+
           const sessions = entries.map((entry) => {
             const sid = entry.header.id;
             const titleInfo = titleMap.get(sid);
+            const summary = summaryMap.get(sid) ?? null;
             const fmtBad = !isReadableStatus(entry.formatStatus);
             const corrupt = fmtBad || Boolean(titleInfo?.corrupt);
+            const resolvedTitle = titleInfo?.title || summary?.fallbackTitle || null;
+            const preview = pickDistinctSessionPreview(resolvedTitle, summary);
+            const createdAt = entry.header.createdAt || 0;
+            const updatedAt = Math.max(createdAt, summary?.updatedAt || 0);
             return {
               id: sid,
-              createdAt: entry.header.createdAt,
+              createdAt,
+              updatedAt,
               cwd: entry.header.cwd ?? null,
               parentSession: entry.header.parentSession ?? null,
               origin: entry.header.origin ?? null,
@@ -628,11 +927,13 @@ export function apply(ctx) {
               formatStatus: entry.formatStatus ?? "current",
               corrupt,
               readOnly: corrupt,
-              title: titleInfo?.title ?? null,
+              title: resolvedTitle,
+              preview,
+              messageCount: summary?.messageCount ?? 0,
               error: titleInfo?.error ?? (fmtBad ? `formatStatus=${entry.formatStatus}` : null),
             };
           });
-          sessions.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          sessions.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
           return reply({ sessions });
         }
 
@@ -744,6 +1045,7 @@ export function apply(ctx) {
           try {
             persistence?.coldLogMemo?.delete?.(sessionId);
           } catch {}
+          sessionSummaryCache.delete(sessionId);
           // Best-effort cleanup of persisted projection cache entry for this session
           try {
             const projCacheDir = path.resolve(dshHome, "storages", "session_projcache");

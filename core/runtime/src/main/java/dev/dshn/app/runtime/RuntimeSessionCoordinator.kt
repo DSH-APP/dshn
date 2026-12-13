@@ -1309,7 +1309,7 @@ class RuntimeSessionCoordinator(
             val res = runCatching { runtimeController.listSessionsFromBridge() }
             if (gen != sessionsRefreshGen) return@launch
             res.onSuccess {
-                _sessions.value = it.sortedByDescending { s -> s.createdAt }
+                _sessions.value = it.sortedByDescending { s -> if (s.updatedAt > 0L) s.updatedAt else s.createdAt }
             }.onFailure {
                 _sessionsError.value = it.message ?: "Failed to query sessions"
             }

@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
 data class SessionSummaryItem(
     val id: String,
     val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
     val cwd: String? = null,
     val parentSession: String? = null,
     val origin: String? = null,
@@ -47,6 +48,8 @@ data class SessionSummaryItem(
     val corrupt: Boolean = false,
     val readOnly: Boolean = false,
     val title: String? = null,
+    val preview: String? = null,
+    val messageCount: Int = 0,
     val error: String? = null
 )
 
