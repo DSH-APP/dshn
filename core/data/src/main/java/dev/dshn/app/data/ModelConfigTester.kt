@@ -737,7 +737,7 @@ object ModelConfigTester {
                 0,
                 "",
                 System.currentTimeMillis() - t0,
-                t.message ?: t::class.java.simpleName,
+                formatNetworkFailureMessage(t, urlStr),
                 sslFailure = t.isSslFailure()
             )
         }
@@ -784,7 +784,7 @@ object ModelConfigTester {
                 0,
                 "",
                 System.currentTimeMillis() - t0,
-                t.message ?: t::class.java.simpleName,
+                formatNetworkFailureMessage(t, urlStr),
                 sslFailure = t.isSslFailure()
             )
         }

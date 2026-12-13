@@ -14,6 +14,7 @@ import dev.dshn.app.data.AndroidClipboardHelper
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.runtime.ContainerDnsBridge
 import dev.dshn.app.runtime.ContainerLauncher
 import dev.dshn.app.runtime.DeepSeekAccountManager
 import dev.dshn.app.runtime.EnvManager
@@ -45,6 +46,13 @@ class AppContainer(application: Application) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val containerLauncher: ContainerLauncher = ContainerLauncher(application)
+    val containerDnsBridge: ContainerDnsBridge = ContainerDnsBridge(
+        role = "app",
+        bridgeDir = containerLauncher.bridgeDir,
+        rootfs = containerLauncher.rootfs,
+        scope = appScope,
+        androidContext = application
+    ).apply { start() }
     val settingsStore: SettingsStore = SettingsStore(application)
     val auditLogger: AuditLogger = AuditLogger(application.filesDir)
     val envManager: EnvManager = EnvManager(application, containerLauncher)

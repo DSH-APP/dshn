@@ -25,8 +25,10 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigInteger
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.KeyFactory
@@ -662,10 +664,7 @@ class WirelessAdbClient(
     }
 
     private fun openPlainTcpSocket(host: String, port: Int, timeoutMs: Int): Socket =
-        Socket().apply {
-            soTimeout = timeoutMs
-            connect(InetSocketAddress(host, port), timeoutMs)
-        }
+        connectTcpWithDnsFallback(host, port, timeoutMs)
 
     private fun openTlsSocket(
         host: String,
@@ -694,13 +693,46 @@ class WirelessAdbClient(
         val sslCtx = SSLContext.getInstance("TLSv1.3")
         sslCtx.init(arrayOf<KeyManager>(km), arrayOf<TrustManager>(tm), null)
 
-        val tcp = Socket()
-        tcp.soTimeout = timeoutMs
-        tcp.connect(InetSocketAddress(host, port), timeoutMs)
-        val ssl = sslCtx.socketFactory.createSocket(tcp, host, port, true) as SSLSocket
-        ssl.enabledProtocols = arrayOf("TLSv1.3")
-        ssl.startHandshake()
-        return ssl
+        val tcp = connectTcpWithDnsFallback(host, port, timeoutMs)
+        return try {
+            val ssl = sslCtx.socketFactory.createSocket(tcp, host, port, true) as SSLSocket
+            ssl.enabledProtocols = arrayOf("TLSv1.3")
+            ssl.startHandshake()
+            ssl
+        } catch (t: Throwable) {
+            runCatching { tcp.close() }
+            throw t
+        }
+    }
+
+    /**
+     * Connects to [host]:[port] trying every DNS address returned by Android's resolver
+     * (so dual-stack LAN/DDNS/Tailscale hosts fall back cleanly from unreachable IPv6 to IPv4),
+     * and surfaces an explicit DNS diagnostic when resolution fails.
+     */
+    private fun connectTcpWithDnsFallback(host: String, port: Int, timeoutMs: Int): Socket {
+        val addresses = try {
+            InetAddress.getAllByName(host)
+        } catch (e: UnknownHostException) {
+            throw UnknownHostException("DNS 解析失败：无法解析远程 ADB 主机「$host」，请检查局域网/VPN/DDNS 域名与网络连接")
+        }
+        if (addresses.isEmpty()) {
+            throw UnknownHostException("DNS 解析失败：主机「$host」未返回可用 IP 地址")
+        }
+        var lastError: Throwable? = null
+        val perAttemptTimeout = if (addresses.size <= 1) timeoutMs else maxOf(1_500, timeoutMs / addresses.size)
+        for (addr in addresses) {
+            val s = Socket()
+            try {
+                s.soTimeout = timeoutMs
+                s.connect(InetSocketAddress(addr, port), perAttemptTimeout)
+                return s
+            } catch (t: Throwable) {
+                runCatching { s.close() }
+                lastError = t
+            }
+        }
+        throw lastError ?: IllegalStateException("Failed to connect to $host:$port")
     }
 
     data class AdbPacket(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)

@@ -120,7 +120,8 @@ class EnvManager(
     private val posixOps: TarGzExtractor.PosixFsOps = TarGzExtractor.DefaultPosixFsOps,
     private val assetApkSliceOpener: ((String) -> Triple<String, Long, Long>?)? = null,
     private val nativeLibDir: File? = null,
-    private val apkFingerprintProvider: () -> String = { "" }
+    private val apkFingerprintProvider: () -> String = { "" },
+    private val networkDnsSnapshotProvider: () -> NetworkDnsSnapshot = { NetworkDnsSnapshot() }
 ) {
     constructor(context: Context, launcher: ContainerLauncher = ContainerLauncher(context)) : this(
         filesDir = context.filesDir,
@@ -146,7 +147,8 @@ class EnvManager(
             } catch (_: Throwable) {
                 ""
             }
-        }
+        },
+        networkDnsSnapshotProvider = { ContainerDnsBridge.readAndroidNetworkDnsSnapshot(context) }
     )
 
     private fun openAssetStream(assetPath: String): InputStream? {
@@ -324,10 +326,14 @@ class EnvManager(
                 posixOps.chmod(d, if (rel == "tmp") 0x1FF else 0x1ED)
             }
 
-            // Configure container DNS and default PATH / SSL_CERT_FILE / NODE_OPTIONS for interactive shells
+            // Configure container DNS, /etc/hosts and default PATH / SSL_CERT_FILE / NODE_OPTIONS for interactive shells
             val stagedResolv = File(staging, "etc/resolv.conf")
-            writeFsyncAtomic(stagedResolv, "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n".toByteArray(Charsets.UTF_8))
+            val resolvContent = ContainerDnsConfig.buildResolvConf(runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() })
+            writeFsyncAtomic(stagedResolv, resolvContent.toByteArray(Charsets.UTF_8))
             posixOps.chmod(stagedResolv, 0x1A4) // 0644
+            val stagedHosts = File(staging, "etc/hosts")
+            ContainerDnsConfig.ensureHostsFile(stagedHosts)
+            posixOps.chmod(stagedHosts, 0x1A4) // 0644
             ensureContainerProfile(File(staging, "root/.bashrc"))
             ensureContainerProfile(File(staging, "root/.profile"))
 
@@ -378,14 +384,22 @@ class EnvManager(
 
     private fun ensureContainerProfile(profileFile: File) {
         val marker = "# DSHN bundled runtime PATH"
+        val legacyNodeOptLine = "if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\"; fi"
+        val idempotentNodeOptLine = "if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then case \" \${NODE_OPTIONS:-} \" in *\"--require=/opt/dshn/dshn-dns-preload.cjs\"*) ;; *) export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\" ;; esac; fi"
         val existing = if (profileFile.exists()) runCatching { profileFile.readText(Charsets.UTF_8) }.getOrDefault("") else ""
-        if (existing.contains(marker)) return
+        if (existing.contains(marker)) {
+            if (existing.contains(legacyNodeOptLine)) {
+                val fixed = existing.replace(legacyNodeOptLine, idempotentNodeOptLine)
+                writeFsyncAtomic(profileFile, fixed.toByteArray(Charsets.UTF_8))
+            }
+            return
+        }
         val block = buildString {
             if (existing.isNotEmpty() && !existing.endsWith("\n")) append("\n")
             append("\n$marker\n")
             append("export PATH=\"/opt/node24/bin:\$PATH\"\n")
             append("if [ -f /etc/ssl/certs/ca-certificates.crt ]; then export SSL_CERT_FILE=\"/etc/ssl/certs/ca-certificates.crt\"; fi\n")
-            append("if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\"; fi\n")
+            append("$idempotentNodeOptLine\n")
         }
         writeFsyncAtomic(profileFile, (existing + block).toByteArray(Charsets.UTF_8))
     }
@@ -562,6 +576,8 @@ class EnvManager(
         }
         val resolv = File(rootfs, "etc/resolv.conf")
         if (!resolv.isFile || resolv.length() <= 0L) return false
+        val hosts = File(rootfs, "etc/hosts")
+        if (!hosts.isFile || hosts.length() <= 0L) return false
         return true
     }
 
@@ -849,14 +865,36 @@ class EnvManager(
             detail = if (ptyRes.stdout.contains("PTY_LOAD_OK")) "node-pty spawn available" else "exit=${ptyRes.exitCode} ${ptyRes.stderr.take(120)}"
         )
 
+        ensureResolvConf()
+
+        val hostsFile = File(rootfs, "etc/hosts")
+        val hostsText = runCatching { hostsFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        val hostsOk = hostsText.contains("127.0.0.1") && hostsText.contains("::1") && hostsText.contains("localhost")
+        checks += SelfTestCheck(
+            name = "etc_hosts_localhost",
+            passed = hostsOk,
+            detail = if (hostsOk) "127.0.0.1 + ::1 localhost ready" else "etc/hosts missing dual-stack localhost"
+        )
+
+        val dnsSnap = runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() }
         val dnsRes = runner("/opt/node24/bin/node", arrayOf(
             "-e",
-            "import('node:dns/promises').then(d=>d.lookup('api.deepseek.com')).then(r=>{console.log(r.address)}).catch(e=>{console.error(e.message);process.exit(1)})"
+            "const t=Date.now();import('node:dns/promises').then(d=>d.lookup('api.deepseek.com')).then(r=>{console.log(r.address+' ('+(Date.now()-t)+'ms)')}).catch(e=>{console.error((e.code||'')+' '+e.message);process.exit(1)})"
         ))
+        val dnsModeHint = buildString {
+            append(dnsSnap.transportLabel)
+            if (dnsSnap.vpnActive) append("+vpn")
+            if (dnsSnap.privateDnsActive) append("+dot")
+            if (dnsSnap.systemServers.isNotEmpty()) append(" [" + dnsSnap.systemServers.take(2).joinToString(",") + "]")
+        }
         checks += SelfTestCheck(
             name = "dns_deepseek_api",
             passed = dnsRes.exitCode == 0,
-            detail = if (dnsRes.exitCode == 0) "resolved ${dnsRes.stdout.trim()}" else "exit=${dnsRes.exitCode} ${dnsRes.stderr.take(120)}"
+            detail = if (dnsRes.exitCode == 0) {
+                "resolved ${dnsRes.stdout.trim()} · $dnsModeHint"
+            } else {
+                "exit=${dnsRes.exitCode} ${dnsRes.stderr.take(120)} · $dnsModeHint"
+            }
         )
 
         val allOk = checks.all { it.passed }
@@ -923,15 +961,23 @@ class EnvManager(
     }
 
     private fun ensureResolvConf() {
+        ContainerDnsConfig.ensureHostsFile(File(rootfs, "etc/hosts"))
+        ensureContainerProfile(File(rootfs, "root/.bashrc"))
+        ensureContainerProfile(File(rootfs, "root/.profile"))
+
         val resolv = File(rootfs, "etc/resolv.conf")
         val currentText = runCatching { resolv.readText(Charsets.UTF_8) }.getOrDefault("")
+        val isLegacyStaticDefault = currentText.trim() == "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8"
+        val isManaged = currentText.startsWith("# Managed by DSHN")
         val needsRepair = !resolv.exists() ||
             currentText.isBlank() ||
+            isManaged ||
+            isLegacyStaticDefault ||
             (currentText.contains("127.0.0.53") && !currentText.contains("223.5.5.5"))
         if (needsRepair) {
-            resolv.parentFile?.mkdirs()
-            writeFsyncAtomic(resolv, "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n".toByteArray(Charsets.UTF_8))
-            resolv.setReadable(true, false)
+            val snap = runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() }
+            val nextContent = ContainerDnsConfig.buildResolvConf(snap)
+            ContainerDnsConfig.writeResolvConfIfChanged(resolv, nextContent)
         }
     }
 

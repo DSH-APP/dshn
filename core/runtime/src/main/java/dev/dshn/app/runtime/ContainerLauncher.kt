@@ -112,6 +112,7 @@ class ContainerLauncher(private val context: Context) {
         put("DSH_PERMISSION_MODE", permissionMode)
         put("DSHN_SESSION_BRIDGE_SOCK", "/run/dshn-bridge/session-bridge.sock")
         put("DSHN_DEVICE_MCP_SOCK", "/run/dshn-bridge/device-mcp.sock")
+        put("DSHN_DNS_BRIDGE_DIR", "/run/dshn-bridge")
 
         val caBundle = File(rootfs, "etc/ssl/certs/ca-certificates.crt")
         if (caBundle.exists()) {

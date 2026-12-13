@@ -106,6 +106,13 @@ class RuntimeSupervisor(
     private val envManager = EnvManager(context, launcher)
     private val bridgeSockFile = File(launcher.bridgeDir, "session-bridge.sock")
     val bridgeClient = SessionBridgeClient(bridgeSockFile, scope)
+    private val dnsBridge = ContainerDnsBridge(
+        role = "runtime",
+        bridgeDir = launcher.bridgeDir,
+        rootfs = launcher.rootfs,
+        scope = scope,
+        androidContext = context
+    )
 
     private val runtimeDir = File(launcher.rootFilesDir, "runtime").apply { mkdirs() }
     val ipcXferDir = File(runtimeDir, "ipc-xfer").apply { mkdirs() }
@@ -146,7 +153,12 @@ class RuntimeSupervisor(
     private val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dshn:runtime-turn")
 
     init {
+        dnsBridge.start()
         subscribeBridgeEvents()
+    }
+
+    fun shutdown() {
+        dnsBridge.stop()
     }
 
     private fun subscribeBridgeEvents() {
@@ -212,6 +224,8 @@ class RuntimeSupervisor(
             updateState(RuntimeLifecycleState.ERROR, "Container rootfs or bxroot binary missing")
             return
         }
+        dnsBridge.start()
+        dnsBridge.syncNetworkConfig(bumpGeneration = true)
 
         settingsStore.ensureContainerConfigSynced()
         val settings = settingsStore.current()

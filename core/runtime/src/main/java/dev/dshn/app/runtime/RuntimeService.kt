@@ -224,6 +224,7 @@ class RuntimeService : Service(), RuntimeEventSink {
     override fun onDestroy() {
         callbacks.kill()
         runBlocking { supervisor.stop() }
+        supervisor.shutdown()
         serviceScope.cancel()
         super.onDestroy()
     }

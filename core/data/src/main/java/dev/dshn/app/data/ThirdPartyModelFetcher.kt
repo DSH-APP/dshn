@@ -15,10 +15,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 /**
@@ -58,6 +61,34 @@ internal fun Throwable.isSslFailure(): Boolean {
         depth++
     }
     return false
+}
+
+/**
+ * Classifies network exceptions into accurate, actionable diagnostics separating DNS resolution
+ * failures (`UnknownHostException`), timeouts, connection refusals, cleartext HTTP blocks, and TLS
+ * handshake / DNS-poisoning mismatches.
+ */
+fun formatNetworkFailureMessage(t: Throwable, urlOrHost: String? = null): String {
+    val host = urlOrHost?.trim()?.let { raw ->
+        if (raw.contains("://")) runCatching { URI(raw).host }.getOrNull() ?: raw else raw
+    }?.takeIf { it.isNotBlank() }
+    val target = host?.let { "「$it」" }.orEmpty()
+    val chain = generateSequence(t) { it.cause }.take(8).toList()
+    val combinedMsg = chain.mapNotNull { it.message }.joinToString(" | ")
+
+    return when {
+        chain.any { it is UnknownHostException } ->
+            "DNS 解析失败（无法解析主机$target）：请检查网络连接、VPN/私人 DNS 或局域网域名是否可达"
+        combinedMsg.contains("Cleartext HTTP traffic", ignoreCase = true) ->
+            "系统禁止非本机明文 HTTP 访问$target：局域网或远程接口请改用 HTTPS（本机仅 127.0.0.1/localhost 允许 HTTP）"
+        chain.any { it is SocketTimeoutException } ->
+            "网络连接超时$target：请检查网络波动、VPN 代理或目标服务是否响应"
+        chain.any { it is ConnectException } ->
+            "连接被拒绝$target：请确认目标端口已启动且未被防火墙拦截"
+        chain.any { it is SSLException } ->
+            "TLS/SSL 握手失败$target：可能存在证书不匹配、代理劫持或 DNS 解析异常"
+        else -> t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+    }
 }
 
 /**
@@ -153,7 +184,8 @@ object ThirdPartyModelFetcher {
                 fetchModelsFromEndpoint(endpoint, apiKey) to normalizedBase
             } catch (err: Throwable) {
                 if (!err.isSslFailure()) throw err
-                val fallbackBase = loopbackHttpFallbackUrl(normalizedBase) ?: throw err
+                val fallbackBase = loopbackHttpFallbackUrl(normalizedBase)
+                    ?: throw IllegalStateException(formatNetworkFailureMessage(err, endpoint), err)
                 val fallbackEndpoint = buildModelsEndpointUrl(fallbackBase)
                 fetchModelsFromEndpoint(fallbackEndpoint, apiKey) to fallbackBase
             }
@@ -195,6 +227,12 @@ object ThirdPartyModelFetcher {
                 throw IllegalStateException("接口返回成功但未解析到任何模型，请检查接口格式或手动添加模型 ID")
             }
             return parsed
+        } catch (t: IllegalStateException) {
+            throw t
+        } catch (t: SSLException) {
+            throw t
+        } catch (t: Throwable) {
+            throw IllegalStateException(formatNetworkFailureMessage(t, endpoint), t)
         } finally {
             conn.disconnect()
         }
