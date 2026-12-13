@@ -95,7 +95,9 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.MarkdownText
 import dev.dshn.core.ui.TypingDots
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnCopyButton
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
 import dev.dshn.core.ui.components.DshnTaskRail
 import dev.dshn.core.ui.components.DshnThinkingBlock
 import dev.dshn.core.ui.components.DshnToolCallCard
@@ -105,6 +107,7 @@ import dev.dshn.core.ui.components.TaskRailNodeState
 import dev.dshn.core.ui.components.TaskRailStep
 import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.breathing
 import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.motion.rememberHaptics
@@ -196,7 +199,8 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.riseIn(index = 0)
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -204,10 +208,14 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.riseIn(index = 1)
             )
             Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.riseIn(index = 2)
+            ) {
                 Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -220,9 +228,11 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
             }
             Spacer(Modifier.height(28.dp))
             // 2 x 2 grid of equal-width pills so the four suggestions line up in columns.
-            for (rowItems in suggestions.chunked(2)) {
+            suggestions.chunked(2).forEachIndexed { rowIdx, rowItems ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .riseIn(index = 3 + rowIdx),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     for (s in rowItems) {
@@ -241,13 +251,21 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
 @Composable
 private fun SuggestionPill(s: Suggestion, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = DshnShape.Full,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pressFeedback(
+                interactionSource = interactionSource,
+                pressedScale = DshnMotion.PressScaleLarge,
+                haptic = DshnHaptic.KeyTap
+            )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -377,7 +395,7 @@ internal fun MessageList(
             if (followState.value && idx >= 0 && !listState.isScrollInProgress) {
                 listState.scrollToItem(idx, scrollOffset = 100_000)
             }
-            delay(120)
+            delay(48)
         }
     }
 
@@ -497,17 +515,32 @@ private fun UserMessage(
                     }
                 }
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(tr("复制", "Copy")) },
-                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                    onClick = { menu = false; onCopy() }
-                )
-                DropdownMenuItem(
-                    text = { Text(tr("编辑后重发", "Edit & resend")) },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                    onClick = { menu = false; onEdit() }
-                )
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                shape = DshnShape.M,
+                containerColor = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, semantic.cardBorder)
+            ) {
+                DshnAnchoredMenuReveal(pivotX = 1f, pivotY = 0f) {
+                    Column {
+                        DshnStaggeredMenuItem(index = 0) {
+                            DropdownMenuItem(
+                                text = { Text(tr("复制", "Copy")) },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                onClick = { menu = false; onCopy() }
+                            )
+                        }
+                        DshnStaggeredMenuItem(index = 1) {
+                            DropdownMenuItem(
+                                text = { Text(tr("编辑后重发", "Edit & resend")) },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                onClick = { menu = false; onEdit() }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -696,10 +729,15 @@ private fun AssistantFooter(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        } else {
-            TypingDots(
-                modifier = modifier.padding(top = 2.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        } else if (msg.text.isNotEmpty()) {
+            // Subtle beat-synced streaming cursor bar while prose is actively arriving (UI standard §1.1, §6).
+            Box(
+                modifier = modifier
+                    .padding(top = 2.dp)
+                    .size(width = 3.dp, height = 14.dp)
+                    .clip(DshnShape.Full)
+                    .breathing(minAlpha = 0.2f, maxAlpha = 0.92f)
+                    .background(MaterialTheme.colorScheme.primary)
             )
         }
     } else if (msg.text.isNotEmpty()) {
@@ -789,7 +827,7 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
 }
 
 @Composable
-private fun rememberThrottledText(text: String, active: Boolean, periodMs: Long = 120): String {
+private fun rememberThrottledText(text: String, active: Boolean, periodMs: Long = 48): String {
     val latest = rememberUpdatedState(text)
     var shown by remember { mutableStateOf(text) }
     LaunchedEffect(active) {
@@ -810,7 +848,14 @@ private fun MessageActionIcon(
     tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+    val interactionSource = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = Modifier
+            .size(48.dp)
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale)
+    ) {
         Icon(icon, contentDescription = desc, modifier = Modifier.size(17.dp), tint = tint)
     }
 }

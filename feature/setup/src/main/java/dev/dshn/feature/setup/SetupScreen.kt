@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,6 +107,7 @@ import dev.dshn.core.ui.openUrl
 import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.rememberResumeTick
 import dev.dshn.core.ui.requestIgnoreBatteryOptimizations
 import dev.dshn.core.ui.tierLabel
@@ -174,9 +176,13 @@ fun SetupScreen(
             ) {
                 Box(Modifier.width(112.dp)) {
                     if ((stepIndex > 0 || reopened) && step != SetupStep.DONE) {
+                        val backInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { if (stepIndex > 0) stepIndex-- else onCancelReopened() },
-                            modifier = Modifier.testTag("setup_back_button")
+                            interactionSource = backInteraction,
+                            modifier = Modifier
+                                .pressFeedback(backInteraction, DshnMotion.PressScale)
+                                .testTag("setup_back_button")
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("上一步", "Back"))
                         }
@@ -306,13 +312,16 @@ private fun PrimaryButton(
     tag: String = "setup_primary_button",
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = DshnShape.M,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
             .testTag(tag)
     ) { Text(text, style = MaterialTheme.typography.titleSmall) }
 }

@@ -44,7 +44,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -352,11 +351,11 @@ fun DeviceBridgeScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 VirtualDisplayResolutionPreset.entries.forEach { preset ->
-                                    FilterChip(
+                                    DshnFilterChip(
                                         selected = settings.virtualDisplayPreset == preset,
                                         enabled = !vdState.starting,
                                         onClick = { vm.setVirtualDisplayPreset(preset) },
-                                        label = { Text(tr(preset.labelZh, preset.labelEn)) },
+                                        label = tr(preset.labelZh, preset.labelEn),
                                         modifier = Modifier.testTag("vd_preset_${preset.name}")
                                     )
                                 }
@@ -771,10 +770,10 @@ fun DeviceBridgeScreen(
                                 60 to tr("1 小时", "1 hour"),
                                 0 to tr("手动撤销", "Until revoked")
                             ).forEach { (mins, label) ->
-                                FilterChip(
+                                DshnFilterChip(
                                     selected = settings.rootSessionTtlMinutes == mins,
                                     onClick = { vm.setRootSessionTtl(mins) },
-                                    label = { Text(label) }
+                                    label = label
                                 )
                             }
                         }

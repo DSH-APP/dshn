@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,8 @@ import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.launch
 import java.io.File
@@ -320,9 +323,13 @@ fun ChatScreen(
             topBar = {
                 TopAppBar(
                     navigationIcon = {
+                        val drawerBtnInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
-                            modifier = Modifier.testTag("chat_drawer_button")
+                            interactionSource = drawerBtnInteraction,
+                            modifier = Modifier
+                                .pressFeedback(drawerBtnInteraction, DshnMotion.PressScale)
+                                .testTag("chat_drawer_button")
                         ) {
                             Icon(Icons.Rounded.Menu, contentDescription = tr("对话列表", "Chats"))
                         }
@@ -342,10 +349,14 @@ fun ChatScreen(
                         )
                     },
                     actions = {
+                        val newBtnInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { vm.startNewChat() },
                             enabled = !sessionBusy,
-                            modifier = Modifier.testTag("chat_new_button")
+                            interactionSource = newBtnInteraction,
+                            modifier = Modifier
+                                .pressFeedback(newBtnInteraction, DshnMotion.PressScale)
+                                .testTag("chat_new_button")
                         ) {
                             Icon(Icons.Rounded.AddComment, contentDescription = tr("新对话", "New chat"))
                         }

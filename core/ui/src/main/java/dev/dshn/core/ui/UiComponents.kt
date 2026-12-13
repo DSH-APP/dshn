@@ -307,7 +307,14 @@ fun SecondaryScaffold(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("secondary_back_button")) {
+                    val backInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backInteraction,
+                        modifier = Modifier
+                            .pressFeedback(interactionSource = backInteraction, pressedScale = DshnMotion.PressScale)
+                            .testTag("secondary_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("返回", "Back"))
                     }
                 },
@@ -682,23 +689,30 @@ fun ConfirmDialog(
     destructive: Boolean = false,
     dismissLabel: String = tr("取消", "Cancel")
 ) {
+    val view = LocalView.current
+    val confirmInteraction = remember { MutableInteractionSource() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
         title = { Text(title) },
         text = { Text(text, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             Button(
                 onClick = {
+                    if (destructive) DshnHaptics.reject(view) else DshnHaptics.confirm(view)
                     onDismiss()
                     onConfirm()
                 },
+                interactionSource = confirmInteraction,
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 } else ButtonDefaults.buttonColors(),
-                modifier = Modifier.testTag("confirm_dialog_confirm_button")
+                modifier = Modifier
+                    .pressFeedback(interactionSource = confirmInteraction, pressedScale = DshnMotion.PressScale)
+                    .testTag("confirm_dialog_confirm_button")
             ) { Text(confirmLabel) }
         },
         dismissButton = {
@@ -717,17 +731,25 @@ fun <T> ChoiceDialog(
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
         title = { Text(title) },
         text = {
             Column {
                 for ((value, label) in options) {
+                    val rowInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .pressFeedback(interactionSource = rowInteraction, pressedScale = DshnMotion.PressScaleLarge)
                             .clip(DshnShape.S)
-                            .clickable {
+                            .clickable(
+                                interactionSource = rowInteraction,
+                                indication = androidx.compose.material3.ripple()
+                            ) {
+                                DshnHaptics.tick(view)
                                 onSelect(value)
                                 onDismiss()
                             }

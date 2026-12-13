@@ -46,8 +46,10 @@ import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.buildEnvironmentChecks
+import dev.dshn.core.ui.components.AgentDotState
 import dev.dshn.core.ui.components.DshnSelfCheckItem
 import dev.dshn.core.ui.components.DshnSelfCheckList
+import dev.dshn.core.ui.components.DshnStatusDot
 import dev.dshn.core.ui.components.SelfCheckStatus
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
@@ -162,6 +164,12 @@ fun EnvironmentSettingsScreen(
                     }
                     SettingsDivider(indent = 16.dp)
                     val (stateText, tone) = runtimeStateText(runtime.state)
+                    val runtimeDotState = when (runtime.state) {
+                        RuntimeLifecycleState.HEALTHY, RuntimeLifecycleState.DEGRADED -> AgentDotState.Ready
+                        RuntimeLifecycleState.STARTING, RuntimeLifecycleState.STOPPING -> AgentDotState.Booting
+                        RuntimeLifecycleState.ERROR -> AgentDotState.Error
+                        RuntimeLifecycleState.STOPPED -> AgentDotState.Idle
+                    }
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(tr("运行状态", "Status"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         if (runtime.restartCount > 0) {
@@ -172,7 +180,9 @@ fun EnvironmentSettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        StatusPill(stateText, tone, showDot = true)
+                        DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
+                        Spacer(Modifier.width(4.dp))
+                        StatusPill(stateText, tone, showDot = false)
                     }
                 }
             }

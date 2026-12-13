@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +74,11 @@ import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
 import java.util.Locale
 import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnSpace
+import dev.dshn.core.ui.components.DshnSessionSkeletonList
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 
 internal data class ParsedPluginSpecPreview(
     val packageName: String,
@@ -408,14 +413,10 @@ fun PluginsScreen(
             // Initial loading state
             if (runtimeUsable && loading && snapshot == null) {
                 item(key = "loading_plugins") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                    }
+                    DshnSessionSkeletonList(
+                        count = 4,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
                 }
             }
 
@@ -611,6 +612,7 @@ private fun GitPluginImportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
         title = { Text(tr("从 Git 仓库导入插件", "Import plugin from Git")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -765,10 +767,14 @@ private fun PluginBundleRow(
                 else -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (bundle.removable && onRequestRemove != null) {
+                            val delInteraction = remember { MutableInteractionSource() }
                             IconButton(
                                 onClick = onRequestRemove,
                                 enabled = !anyBusy,
-                                modifier = Modifier.size(36.dp)
+                                interactionSource = delInteraction,
+                                modifier = Modifier
+                                    .size(DshnSpace.TouchTarget)
+                                    .pressFeedback(delInteraction, DshnMotion.PressScale)
                             ) {
                                 Icon(
                                     Icons.Rounded.DeleteOutline,
@@ -779,7 +785,7 @@ private fun PluginBundleRow(
                             }
                             Spacer(Modifier.width(4.dp))
                         }
-                        Switch(
+                        DshnSwitch(
                             checked = bundle.enabled,
                             onCheckedChange = onToggle,
                             enabled = !anyBusy

@@ -29,7 +29,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +50,7 @@ import dev.dshn.app.runtime.SessionApprovalSnapshot
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
 import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
@@ -165,40 +165,44 @@ internal fun ApprovalPolicyMenuChip(
                     ApprovalMenuHeader(tr("当前对话", "This chat"))
                     val effectiveSessionTrusted = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL ||
                         (policy == AcpApprovalPolicy.REMEMBER_IN_SESSION && sessionApprovals.trustAll)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                            .clip(DshnShape.S)
-                            .clickable {
-                                onToggleSessionTrustAll(!effectiveSessionTrusted)
-                                expanded = false
+                    DshnStaggeredMenuItem(index = 0, fromBottom = true) {
+                        val trustInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .pressFeedback(trustInteraction, DshnMotion.PressScaleLarge)
+                                .clip(DshnShape.S)
+                                .clickable(interactionSource = trustInteraction, indication = null) {
+                                    onToggleSessionTrustAll(!effectiveSessionTrusted)
+                                    expanded = false
+                                }
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("approval_menu_toggle_chat_trust"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    tr("本对话免确认授权", "Auto-allow in this chat"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    tr("开启后本对话后续工具操作不再弹窗", "Skip repeated prompts for this chat"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
-                            .testTag("approval_menu_toggle_chat_trust"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                tr("本对话免确认授权", "Auto-allow in this chat"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                tr("开启后本对话后续工具操作不再弹窗", "Skip repeated prompts for this chat"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(Modifier.width(8.dp))
+                            DshnSwitch(
+                                checked = effectiveSessionTrusted,
+                                onCheckedChange = { checked ->
+                                    onToggleSessionTrustAll(checked)
+                                    expanded = false
+                                }
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        DshnSwitch(
-                            checked = effectiveSessionTrusted,
-                            onCheckedChange = { checked ->
-                                onToggleSessionTrustAll(checked)
-                                expanded = false
-                            }
-                        )
                     }
                     if (policy == AcpApprovalPolicy.REMEMBER_IN_SESSION && sessionApprovals.trustedTools.isNotEmpty()) {
                         for (tool in sessionApprovals.trustedTools) {
@@ -253,37 +257,44 @@ internal fun ApprovalPolicyMenuChip(
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = semantic.cardBorder)
                 }
 
+                val baseIdx = if (sessionAttached) 1 else 0
                 ApprovalMenuHeader(tr("全局授权策略", "Global approval policy"))
-                ApprovalPolicyChoiceRow(
-                    title = tr("授权后本对话免确认（推荐）", "Remember per chat (Recommended)"),
-                    description = tr("首次确认后可一键记住，不再多次弹窗", "Confirm once, then skip repeat prompts"),
-                    selected = policy == AcpApprovalPolicy.REMEMBER_IN_SESSION,
-                    tag = "approval_policy_item_remember",
-                    onClick = {
-                        onSetPolicy(AcpApprovalPolicy.REMEMBER_IN_SESSION)
-                        expanded = false
-                    }
-                )
-                ApprovalPolicyChoiceRow(
-                    title = tr("始终自动允许（不再弹窗）", "Always auto-allow"),
-                    description = tr("所有对话自动放行工具请求", "Auto-approve tool actions in every chat"),
-                    selected = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL,
-                    tag = "approval_policy_item_auto",
-                    onClick = {
-                        onSetPolicy(AcpApprovalPolicy.AUTO_APPROVE_ALL)
-                        expanded = false
-                    }
-                )
-                ApprovalPolicyChoiceRow(
-                    title = tr("每次操作都确认", "Ask every time"),
-                    description = tr("不记住授权，每次均弹窗确认", "Never remember; prompt on every action"),
-                    selected = policy == AcpApprovalPolicy.ASK_EVERY_TIME,
-                    tag = "approval_policy_item_ask",
-                    onClick = {
-                        onSetPolicy(AcpApprovalPolicy.ASK_EVERY_TIME)
-                        expanded = false
-                    }
-                )
+                DshnStaggeredMenuItem(index = baseIdx, fromBottom = true) {
+                    ApprovalPolicyChoiceRow(
+                        title = tr("授权后本对话免确认（推荐）", "Remember per chat (Recommended)"),
+                        description = tr("首次确认后可一键记住，不再多次弹窗", "Confirm once, then skip repeat prompts"),
+                        selected = policy == AcpApprovalPolicy.REMEMBER_IN_SESSION,
+                        tag = "approval_policy_item_remember",
+                        onClick = {
+                            onSetPolicy(AcpApprovalPolicy.REMEMBER_IN_SESSION)
+                            expanded = false
+                        }
+                    )
+                }
+                DshnStaggeredMenuItem(index = baseIdx + 1, fromBottom = true) {
+                    ApprovalPolicyChoiceRow(
+                        title = tr("始终自动允许（不再弹窗）", "Always auto-allow"),
+                        description = tr("所有对话自动放行工具请求", "Auto-approve tool actions in every chat"),
+                        selected = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL,
+                        tag = "approval_policy_item_auto",
+                        onClick = {
+                            onSetPolicy(AcpApprovalPolicy.AUTO_APPROVE_ALL)
+                            expanded = false
+                        }
+                    )
+                }
+                DshnStaggeredMenuItem(index = baseIdx + 2, fromBottom = true) {
+                    ApprovalPolicyChoiceRow(
+                        title = tr("每次操作都确认", "Ask every time"),
+                        description = tr("不记住授权，每次均弹窗确认", "Never remember; prompt on every action"),
+                        selected = policy == AcpApprovalPolicy.ASK_EVERY_TIME,
+                        tag = "approval_policy_item_ask",
+                        onClick = {
+                            onSetPolicy(AcpApprovalPolicy.ASK_EVERY_TIME)
+                            expanded = false
+                        }
+                    )
+                }
             }
             }
         }
@@ -312,13 +323,15 @@ private fun ApprovalPolicyChoiceRow(
     onClick: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
+            .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
             .clip(DshnShape.S)
             .then(if (selected) Modifier.background(semantic.subtleBg) else Modifier)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
             .testTag(tag),

@@ -3,6 +3,7 @@ package dev.dshn.feature.terminal
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,13 +31,11 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +67,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnType
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.motion.DshnHaptic
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 
 @Composable
 fun TerminalScreen(
@@ -87,10 +91,24 @@ fun TerminalScreen(
         subtitle = if (isRoot) tr("宿主机 Root · uid=0", "Host Root · uid=0") else tr("Ubuntu 容器 · 独立 DSH_HOME", "Ubuntu container · separate DSH_HOME"),
         onBack = onBack,
         actions = {
-            IconButton(onClick = { vm.clearTerminal() }, modifier = Modifier.testTag("terminal_clear_button")) {
+            val clearInteraction = remember { MutableInteractionSource() }
+            IconButton(
+                onClick = { vm.clearTerminal() },
+                interactionSource = clearInteraction,
+                modifier = Modifier
+                    .pressFeedback(clearInteraction, DshnMotion.PressScale)
+                    .testTag("terminal_clear_button")
+            ) {
                 Icon(Icons.Rounded.CleaningServices, contentDescription = tr("清屏", "Clear"))
             }
-            IconButton(onClick = { vm.startTerminal() }, modifier = Modifier.testTag("terminal_start_button")) {
+            val startInteraction = remember { MutableInteractionSource() }
+            IconButton(
+                onClick = { vm.startTerminal() },
+                interactionSource = startInteraction,
+                modifier = Modifier
+                    .pressFeedback(startInteraction, DshnMotion.PressScale)
+                    .testTag("terminal_start_button")
+            ) {
                 Icon(
                     if (running) Icons.Rounded.RestartAlt else Icons.Rounded.PlayArrow,
                     contentDescription = if (running) tr("重启 Shell", "Restart shell") else tr("启动 Shell", "Start shell")
@@ -112,17 +130,17 @@ fun TerminalScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
+                DshnFilterChip(
                     selected = !isRoot,
                     onClick = { vm.setTerminalMode(TerminalShellMode.CONTAINER_UBUNTU) },
-                    label = { Text(tr("Ubuntu 容器", "Ubuntu")) },
+                    label = tr("Ubuntu 容器", "Ubuntu"),
                     modifier = Modifier.testTag("terminal_mode_ubuntu")
                 )
-                FilterChip(
+                DshnFilterChip(
                     selected = isRoot,
                     enabled = rootAuthorized,
                     onClick = { vm.setTerminalMode(TerminalShellMode.HOST_ROOT_SU) },
-                    label = { Text(if (rootAuthorized) tr("宿主机 Root", "Host Root") else tr("Root（未授权）", "Root (locked)")) },
+                    label = if (rootAuthorized) tr("宿主机 Root", "Host Root") else tr("Root（未授权）", "Root (locked)"),
                     modifier = Modifier.testTag("terminal_mode_root")
                 )
                 Spacer(Modifier.weight(1f))
@@ -387,7 +405,7 @@ private fun TerminalInputDock(
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Switch(checked = rawKeys, onCheckedChange = { rawKeys = it })
+                DshnSwitch(checked = rawKeys, onCheckedChange = { rawKeys = it })
                 Text(tr("实时", "Live"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -397,11 +415,14 @@ private fun TerminalInputDock(
 @Composable
 private fun ExtraKeyButton(label: String, highlighted: Boolean = false, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = DshnShape.S,
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (highlighted) MaterialTheme.colorScheme.primary else semantic.cardBorder)
+        border = BorderStroke(1.dp, if (highlighted) MaterialTheme.colorScheme.primary else semantic.cardBorder),
+        modifier = Modifier.pressFeedback(interactionSource, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
     ) {
         Text(
             text = label,

@@ -22,11 +22,9 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +53,8 @@ import dev.dshn.core.ui.UiStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSetupProgress
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,7 +101,14 @@ internal fun DeviceLabRootCard(
             fontFamily = FontFamily.Monospace
         )
 
-        if (rootAuthorizing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (rootAuthorizing) {
+            DshnSetupProgress(
+                title = "正在等待 Root 授权…",
+                fraction = 0f,
+                counterText = "",
+                indeterminate = true
+            )
+        }
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -129,15 +136,15 @@ internal fun DeviceLabRootCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(
+            DshnFilterChip(
                 selected = settings.rootPolicyMode == RootPolicyMode.ALLOWLIST_ONLY,
                 onClick = { onSelectPolicyMode(RootPolicyMode.ALLOWLIST_ONLY) },
-                label = { Text("白名单模式", style = MaterialTheme.typography.labelSmall) }
+                label = "白名单模式"
             )
-            FilterChip(
+            DshnFilterChip(
                 selected = settings.rootPolicyMode == RootPolicyMode.CUSTOM_WITH_CONFIRM,
                 onClick = { onSelectPolicyMode(RootPolicyMode.CUSTOM_WITH_CONFIRM) },
-                label = { Text("自定义 + 强制确认", style = MaterialTheme.typography.labelSmall) }
+                label = "自定义 + 强制确认"
             )
         }
 
@@ -361,7 +368,12 @@ internal fun DeviceLabTrialCard(
         }
 
         if (labRunning) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            DshnSetupProgress(
+                title = "正在执行设备桥指令…",
+                fraction = 0f,
+                counterText = "",
+                indeterminate = true
+            )
         }
 
         labResult?.let { res ->

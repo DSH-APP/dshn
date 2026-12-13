@@ -26,15 +26,12 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +71,9 @@ import kotlinx.serialization.json.putJsonArray
 import java.text.SimpleDateFormat
 import java.util.Locale
 import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSetupProgress
+import dev.dshn.core.ui.components.DshnSwitch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -463,10 +463,10 @@ fun DeviceLabScreen(
                             AdbTransportMode.PLAIN_TCP to "PLAIN_TCP (pc tcpip)",
                             AdbTransportMode.TLS to "TLS (无线调试)"
                         ).forEach { (mode, label) ->
-                            FilterChip(
+                            DshnFilterChip(
                                 selected = settings.adbTransportMode == mode,
                                 onClick = { vm.setAdbTransportMode(mode) },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                label = label
                             )
                         }
                     }
@@ -541,7 +541,12 @@ fun DeviceLabScreen(
                     }
 
                     if (adbProbe.probing) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        DshnSetupProgress(
+                            title = "正在握手并校验 ADB 授权…",
+                            fraction = 0f,
+                            counterText = "",
+                            indeterminate = true
+                        )
                     }
 
                     if (adbProbe.summary.isNotBlank()) {
@@ -635,6 +640,6 @@ private fun LabToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        DshnSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

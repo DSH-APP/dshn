@@ -1,6 +1,8 @@
 package dev.dshn.core.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +60,10 @@ import dev.dshn.core.ui.components.DshnSelfCheckItem
 import dev.dshn.core.ui.components.DshnSelfCheckRow
 import dev.dshn.core.ui.components.DshnSetupProgress
 import dev.dshn.core.ui.components.SelfCheckStatus
+import dev.dshn.core.ui.motion.DshnHaptics
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import java.util.Locale
 
 data class EnvCheckUi(
@@ -254,19 +261,37 @@ private fun tierDescription(tier: PermissionTier): String = when (tier) {
 @Composable
 fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val view = LocalView.current
     val order = listOf(PermissionTier.READ_ONLY, PermissionTier.WORKSPACE_WRITE, PermissionTier.DANGER_FULL_ACCESS)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (tier in order) {
             val isSel = selected == tier
             val danger = tier == PermissionTier.DANGER_FULL_ACCESS
             val accent = if (danger) semantic.warning else MaterialTheme.colorScheme.primary
+            val interactionSource = remember { MutableInteractionSource() }
+            val bg by animateColorAsState(
+                targetValue = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "tierBg_${tier.name}"
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSel) accent else semantic.cardBorder,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "tierBorder_${tier.name}"
+            )
             Surface(
-                onClick = { onSelect(tier) },
+                onClick = {
+                    DshnHaptics.tick(view)
+                    onSelect(tier)
+                },
+                interactionSource = interactionSource,
                 shape = DshnShape.L,
-                color = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
+                color = bg,
+                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
                     .testTag("permission_tier_${tier.name.lowercase()}")
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
@@ -331,6 +356,8 @@ private fun acpApprovalPolicyDescription(policy: AcpApprovalPolicy): String = wh
 @Composable
 fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPolicy) -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val view = LocalView.current
     val order = listOf(
         AcpApprovalPolicy.REMEMBER_IN_SESSION,
         AcpApprovalPolicy.AUTO_APPROVE_ALL,
@@ -341,13 +368,29 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
             val isSel = selected == policy
             val isAuto = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL
             val accent = if (isAuto) semantic.warning else MaterialTheme.colorScheme.primary
+            val interactionSource = remember { MutableInteractionSource() }
+            val bg by animateColorAsState(
+                targetValue = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "policyBg_${policy.name}"
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSel) accent else semantic.cardBorder,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "policyBorder_${policy.name}"
+            )
             Surface(
-                onClick = { onSelect(policy) },
+                onClick = {
+                    DshnHaptics.tick(view)
+                    onSelect(policy)
+                },
+                interactionSource = interactionSource,
                 shape = DshnShape.L,
-                color = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
+                color = bg,
+                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
                     .testTag("acp_approval_policy_${policy.name.lowercase()}")
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {

@@ -62,6 +62,7 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.components.AgentDotState
 import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
 import dev.dshn.core.ui.components.DshnStatusDot
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
@@ -520,22 +521,24 @@ internal fun OptionMenuChip(opt: AcpConfigOption, onSetOption: SetConfigOption) 
             Column(Modifier.width(width).padding(vertical = 6.dp)) {
                 MenuHeader(if (isEffort) tr("思考强度", "Reasoning effort") else opt.name)
                 var lastGroup: String? = null
-                for (choice in opt.choices) {
+                opt.choices.forEachIndexed { idx, choice ->
                     if (choice.group.isNotBlank() && choice.group != lastGroup) {
                         lastGroup = choice.group
                         MenuHeader(choice.group)
                     }
                     val (name, desc) = if (isEffort) effortLabel(choice) else choice.name to choice.description
-                    ChoiceRow(
-                        title = name,
-                        description = desc,
-                        selected = choice.value == opt.currentValue,
-                        tag = "config_menu_item_${opt.id}_${choice.value}",
-                        onClick = {
-                            if (choice.value != opt.currentValue) onSetOption(opt.id, choice.value) { }
-                            expanded = false
-                        }
-                    )
+                    DshnStaggeredMenuItem(index = idx) {
+                        ChoiceRow(
+                            title = name,
+                            description = desc,
+                            selected = choice.value == opt.currentValue,
+                            tag = "config_menu_item_${opt.id}_${choice.value}",
+                            onClick = {
+                                if (choice.value != opt.currentValue) onSetOption(opt.id, choice.value) { }
+                                expanded = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -625,35 +628,37 @@ private fun ModelList(
 ) {
     Column(modifier.padding(vertical = 6.dp)) {
         var lastGroup: String? = null
-        for (choice in option.choices) {
+        option.choices.forEachIndexed { idx, choice ->
             if (choice.group.isNotBlank() && choice.group != lastGroup) {
                 lastGroup = choice.group
                 MenuHeader(choice.group)
             }
             val selected = choice.value == option.currentValue
-            ChoiceRow(
-                title = choice.name,
-                description = "",
-                selected = selected,
-                tag = "model_menu_item_${choice.value}",
-                trailing = when {
-                    pendingValue == choice.value -> {
-                        { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
-                    }
-                    showChevron -> {
-                        {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = tr("选择思考强度", "Choose reasoning effort"),
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+            DshnStaggeredMenuItem(index = idx) {
+                ChoiceRow(
+                    title = choice.name,
+                    description = "",
+                    selected = selected,
+                    tag = "model_menu_item_${choice.value}",
+                    trailing = when {
+                        pendingValue == choice.value -> {
+                            { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
                         }
-                    }
-                    else -> null
-                },
-                onClick = { onTap(choice.value) }
-            )
+                        showChevron -> {
+                            {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = tr("选择思考强度", "Choose reasoning effort"),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        else -> null
+                    },
+                    onClick = { onTap(choice.value) }
+                )
+            }
         }
     }
 }
@@ -669,10 +674,13 @@ private fun EffortList(
 ) {
     Column(modifier.padding(vertical = 6.dp)) {
         if (onBack != null) {
+            val backInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onBack)
+                    .pressFeedback(backInteraction, DshnMotion.PressScaleLarge)
+                    .clickable(interactionSource = backInteraction, indication = null, onClick = onBack)
+                    .heightIn(min = 48.dp)
                     .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
                     .testTag("model_menu_back"),
                 verticalAlignment = Alignment.CenterVertically
@@ -718,16 +726,18 @@ private fun EffortList(
             )
             // While switching, keep the old list in place (dimmed, not tappable) so the menu does not jump.
             else -> Column(Modifier.alpha(if (loading) 0.38f else 1f)) {
-                for (choice in option.choices) {
+                option.choices.forEachIndexed { idx, choice ->
                     val (name, desc) = effortLabel(choice)
-                    ChoiceRow(
-                        title = name,
-                        description = desc,
-                        selected = choice.value == option.currentValue,
-                        enabled = !loading,
-                        tag = "effort_menu_item_${choice.value.ifEmpty { "default" }}",
-                        onClick = { onTap(choice.value) }
-                    )
+                    DshnStaggeredMenuItem(index = idx) {
+                        ChoiceRow(
+                            title = name,
+                            description = desc,
+                            selected = choice.value == option.currentValue,
+                            enabled = !loading,
+                            tag = "effort_menu_item_${choice.value.ifEmpty { "default" }}",
+                            onClick = { onTap(choice.value) }
+                        )
+                    }
                 }
             }
         }
@@ -745,13 +755,15 @@ private fun ChoiceRow(
     onClick: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
+            .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
             .clip(DshnShape.S)
             .then(if (selected) Modifier.background(semantic.subtleBg) else Modifier)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
             .testTag(tag),

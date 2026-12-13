@@ -24,6 +24,7 @@ import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.appVersionName
+import dev.dshn.core.ui.motion.riseIn
 import dev.dshn.core.ui.tr
 
 @Composable
@@ -36,9 +37,14 @@ fun AboutScreen(
     SecondaryScaffold(title = tr("关于", "About"), onBack = onBack) { inner ->
         SettingsList(inner) {
             item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .riseIn(index = 0),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Spacer(Modifier.height(12.dp))
-                    BrandMark(size = 76.dp)
+                    BrandMark(size = 76.dp, animated = true)
                     Spacer(Modifier.height(14.dp))
                     Text("DSHN", style = MaterialTheme.typography.headlineSmall)
                     Text("DeepSeek Harness Native", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

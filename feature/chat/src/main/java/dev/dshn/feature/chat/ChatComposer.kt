@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -90,9 +90,13 @@ import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnAttachMenuAnchor
 import dev.dshn.core.ui.components.DshnSendButton
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
 import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.components.DshnVoiceOrb
 import dev.dshn.core.ui.components.SendButtonMode
+import dev.dshn.core.ui.motion.DshnHaptic
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import java.util.Locale
 
@@ -125,39 +129,46 @@ internal fun SlashSuggestions(input: String, commands: List<SlashCommandDescript
     val matches = commands.filter { it.name.lowercase().contains(query) }.take(6)
     if (matches.isEmpty()) return
     val semantic = LocalDshnColors.current
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        shape = DshnShape.M,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, semantic.cardBorder),
-        shadowElevation = 2.dp
-    ) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            for (cmd in matches) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPick(cmd.name) }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "/${cmd.name}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (cmd.description.isNotBlank()) {
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            cmd.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+    DshnAnchoredMenuReveal(pivotX = 0.5f, pivotY = 1f) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            shape = DshnShape.M,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            shadowElevation = 4.dp
+        ) {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                matches.forEachIndexed { idx, cmd ->
+                    DshnStaggeredMenuItem(index = idx, fromBottom = true) {
+                        val rowInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressFeedback(rowInteraction, DshnMotion.PressScaleLarge, haptic = DshnHaptic.KeyTap)
+                                .clickable(interactionSource = rowInteraction, indication = null) { onPick(cmd.name) }
+                                .heightIn(min = DshnSpace.TouchTarget)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "/${cmd.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (cmd.description.isNotBlank()) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    cmd.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -297,8 +308,8 @@ internal fun Composer(
                             DshnVoiceOrb(
                                 recording = true,
                                 amplitude = voiceState.amplitude,
-                                size = 34.dp,
-                                iconSize = 15.dp
+                                size = 38.dp,
+                                iconSize = 16.dp
                             )
                             val secs = (voiceState.durationMs / 1000L).toInt()
                             val timeStr = String.format(Locale.US, "%02d:%02d", secs / 60, secs % 60)
@@ -315,23 +326,29 @@ internal fun Composer(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
+                            val cancelInteraction = remember { MutableInteractionSource() }
                             IconButton(
                                 onClick = onCancelVoiceRecording,
+                                interactionSource = cancelInteraction,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(DshnSpace.TouchTarget)
+                                    .pressFeedback(cancelInteraction, DshnMotion.PressScale)
                                     .testTag("chat_voice_cancel_button")
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = tr("取消录音", "Cancel"), modifier = Modifier.size(18.dp))
                             }
+                            val finishInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = {
                                     if (voiceState.activeEngine == AsrEngine.SYSTEM) onFinishSystemDictation()
                                     else onStopVoiceAndTranscribe()
                                 },
+                                interactionSource = finishInteraction,
                                 shape = CircleShape,
                                 color = DshnLight.colors.brandText,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(40.dp)
+                                    .pressFeedback(finishInteraction, DshnMotion.PressScale, haptic = DshnHaptic.GestureEnd)
                                     .testTag("chat_voice_finish_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -683,13 +700,17 @@ private fun VoiceSettingsIconButton(
         voiceState.autoReadAloud -> tr("自动朗读已开启，点按设置", "Auto read is on, tap for settings")
         else -> tr("语音设置", "Voice settings")
     }
+    val semantic = LocalDshnColors.current
+    val voiceBtnInteraction = remember { MutableInteractionSource() }
     Box {
         Surface(
             onClick = { if (activeSpeaking) onStopSpeaking() else expanded = true },
+            interactionSource = voiceBtnInteraction,
             shape = CircleShape,
             color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
             modifier = Modifier
                 .size(40.dp)
+                .pressFeedback(voiceBtnInteraction, DshnMotion.PressScale)
                 .testTag("chat_voice_menu_chip")
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -704,48 +725,59 @@ private fun VoiceSettingsIconButton(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            shape = DshnShape.M
+            shape = DshnShape.M,
+            containerColor = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, semantic.cardBorder)
         ) {
             DshnAnchoredMenuReveal(pivotX = 1f, pivotY = 1f) {
                 Column {
-            DropdownMenuItem(
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(tr("自动朗读回复", "Auto read replies"), modifier = Modifier.weight(1f))
-                        DshnSwitch(checked = voiceState.autoReadAloud, onCheckedChange = { onSetAutoReadAloud(it) })
-                    }
-                },
-                onClick = { onSetAutoReadAloud(!voiceState.autoReadAloud) }
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text(tr("DeepSeek 预览女声 (Stella)", "DeepSeek Stella (Female)")) },
-                leadingIcon = {
-                    if (voiceState.ttsVoice == VoiceUiState.VOICE_STELLA) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                onClick = { onSetTtsVoice(VoiceUiState.VOICE_STELLA); expanded = false }
-            )
-            DropdownMenuItem(
-                text = { Text(tr("DeepSeek 预览男声 (Tide)", "DeepSeek Tide (Male)")) },
-                leadingIcon = {
-                    if (voiceState.ttsVoice == VoiceUiState.VOICE_TIDE) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                onClick = { onSetTtsVoice(VoiceUiState.VOICE_TIDE); expanded = false }
-            )
-            DropdownMenuItem(
-                text = { Text(tr("Android 系统朗读引擎", "Android System TTS")) },
-                leadingIcon = {
-                    if (voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                onClick = { onSetTtsVoice(VoiceUiState.VOICE_SYSTEM); expanded = false }
-            )
-            HorizontalDivider()
+            DshnStaggeredMenuItem(index = 0, fromBottom = true) {
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(tr("自动朗读回复", "Auto read replies"), modifier = Modifier.weight(1f))
+                            DshnSwitch(checked = voiceState.autoReadAloud, onCheckedChange = { onSetAutoReadAloud(it) })
+                        }
+                    },
+                    onClick = { onSetAutoReadAloud(!voiceState.autoReadAloud) }
+                )
+            }
+            HorizontalDivider(color = semantic.cardBorder)
+            DshnStaggeredMenuItem(index = 1, fromBottom = true) {
+                DropdownMenuItem(
+                    text = { Text(tr("DeepSeek 预览女声 (Stella)", "DeepSeek Stella (Female)")) },
+                    leadingIcon = {
+                        if (voiceState.ttsVoice == VoiceUiState.VOICE_STELLA) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    onClick = { onSetTtsVoice(VoiceUiState.VOICE_STELLA); expanded = false }
+                )
+            }
+            DshnStaggeredMenuItem(index = 2, fromBottom = true) {
+                DropdownMenuItem(
+                    text = { Text(tr("DeepSeek 预览男声 (Tide)", "DeepSeek Tide (Male)")) },
+                    leadingIcon = {
+                        if (voiceState.ttsVoice == VoiceUiState.VOICE_TIDE) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    onClick = { onSetTtsVoice(VoiceUiState.VOICE_TIDE); expanded = false }
+                )
+            }
+            DshnStaggeredMenuItem(index = 3, fromBottom = true) {
+                DropdownMenuItem(
+                    text = { Text(tr("Android 系统朗读引擎", "Android System TTS")) },
+                    leadingIcon = {
+                        if (voiceState.ttsVoice == VoiceUiState.VOICE_SYSTEM) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    onClick = { onSetTtsVoice(VoiceUiState.VOICE_SYSTEM); expanded = false }
+                )
+            }
+            HorizontalDivider(color = semantic.cardBorder)
             Text(
                 tr(
                     "语音识别引擎 · 当前：" + when {
@@ -763,26 +795,30 @@ private fun VoiceSettingsIconButton(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp)
             )
-            DropdownMenuItem(
-                text = { Text(tr("自动（优先云端，失败用系统）", "Auto (cloud first, then system)")) },
-                leadingIcon = {
-                    if (voiceState.asrMode == AsrMode.AUTO) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                modifier = Modifier.testTag("chat_voice_menu_asr_mode_auto"),
-                onClick = { onSetAsrMode(AsrMode.AUTO); expanded = false }
-            )
-            DropdownMenuItem(
-                text = { Text(tr("仅 DeepSeek 云端", "DeepSeek Cloud only")) },
-                leadingIcon = {
-                    if (voiceState.asrMode == AsrMode.CLOUD) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                },
-                modifier = Modifier.testTag("chat_voice_menu_asr_mode_cloud"),
-                onClick = { onSetAsrMode(AsrMode.CLOUD); expanded = false }
-            )
+            DshnStaggeredMenuItem(index = 4, fromBottom = true) {
+                DropdownMenuItem(
+                    text = { Text(tr("自动（优先云端，失败用系统）", "Auto (cloud first, then system)")) },
+                    leadingIcon = {
+                        if (voiceState.asrMode == AsrMode.AUTO) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    modifier = Modifier.testTag("chat_voice_menu_asr_mode_auto"),
+                    onClick = { onSetAsrMode(AsrMode.AUTO); expanded = false }
+                )
+            }
+            DshnStaggeredMenuItem(index = 5, fromBottom = true) {
+                DropdownMenuItem(
+                    text = { Text(tr("仅 DeepSeek 云端", "DeepSeek Cloud only")) },
+                    leadingIcon = {
+                        if (voiceState.asrMode == AsrMode.CLOUD) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    modifier = Modifier.testTag("chat_voice_menu_asr_mode_cloud"),
+                    onClick = { onSetAsrMode(AsrMode.CLOUD); expanded = false }
+                )
+            }
             DropdownMenuItem(
                 text = { Text(tr("仅系统语音识别", "System recognition only")) },
                 leadingIcon = {
@@ -793,7 +829,7 @@ private fun VoiceSettingsIconButton(
                 modifier = Modifier.testTag("chat_voice_menu_asr_mode_system"),
                 onClick = { onSetAsrMode(AsrMode.SYSTEM); expanded = false }
             )
-            HorizontalDivider()
+            HorizontalDivider(color = semantic.cardBorder)
             DropdownMenuItem(
                 text = { Text(tr("立即用系统语音听写 (免 Key)", "Dictate now with system voice")) },
                 leadingIcon = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },

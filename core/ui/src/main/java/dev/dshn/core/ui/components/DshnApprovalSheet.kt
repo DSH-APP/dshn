@@ -62,6 +62,7 @@ import dev.dshn.core.ui.DshnLight
 import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
+import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusPill
@@ -119,7 +120,16 @@ fun DshnApprovalSheet(
     onAllowOnce: (() -> Unit)? = null,
     onReject: (() -> Unit)? = null,
     moreOptions: List<ApprovalMoreOption> = emptyList(),
-    customOptions: List<ApprovalCustomOption> = emptyList()
+    customOptions: List<ApprovalCustomOption> = emptyList(),
+    warningBannerText: String? = null,
+    warningBannerTone: PillTone = PillTone.WARNING,
+    extraBadgeText: String? = null,
+    extraBadgeTone: PillTone = PillTone.ERROR,
+    allowOnceTestTag: String = "acp_permission_allow_once",
+    rejectTestTag: String = "acp_permission_reject",
+    moreToggleTestTag: String = "acp_permission_more_toggle",
+    cancelTestTag: String = "acp_permission_cancel",
+    showCancelButton: Boolean = true
 ) {
     val timing = currentMotionTiming()
     val semantic = LocalDshnColors.current
@@ -298,6 +308,13 @@ fun DshnApprovalSheet(
                                 tone = PillTone.WARNING
                             )
                         }
+                        if (!extraBadgeText.isNullOrBlank()) {
+                            StatusPill(
+                                text = extraBadgeText,
+                                tone = extraBadgeTone,
+                                showDot = true
+                            )
+                        }
                     }
 
                     // Action title / summary
@@ -317,23 +334,29 @@ fun DshnApprovalSheet(
                     }
 
                     // Command / target preview box
-                    Surface(
-                        color = semantic.codeBg,
-                        shape = DshnShape.S,
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = codeText,
-                                modifier = Modifier
-                                    .heightIn(max = 180.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(DshnSpace.X3),
-                                style = DshnType.CodeSmall,
-                                color = cs.onSurface
-                            )
+                    if (codeText.isNotBlank()) {
+                        Surface(
+                            color = semantic.codeBg,
+                            shape = DshnShape.S,
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = codeText,
+                                    modifier = Modifier
+                                        .heightIn(max = 180.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(DshnSpace.X3),
+                                    style = DshnType.CodeSmall,
+                                    color = cs.onSurface
+                                )
+                            }
                         }
+                    }
+
+                    if (!warningBannerText.isNullOrBlank()) {
+                        InfoBanner(text = warningBannerText, tone = warningBannerTone)
                     }
 
                     Spacer(Modifier.height(2.dp))
@@ -357,7 +380,7 @@ fun DshnApprovalSheet(
                                         .weight(1f)
                                         .heightIn(min = DshnSpace.TouchTarget)
                                         .pressFeedback(rejectInteraction, DshnMotion.PressScale)
-                                        .testTag("acp_permission_reject")
+                                        .testTag(rejectTestTag)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -381,7 +404,7 @@ fun DshnApprovalSheet(
                                     enabled = !decided,
                                     modifier = Modifier
                                         .weight(1.5f)
-                                        .testTag("acp_permission_allow_once")
+                                        .testTag(allowOnceTestTag)
                                 )
                             } else {
                                 val allowInteraction = remember { MutableInteractionSource() }
@@ -395,7 +418,7 @@ fun DshnApprovalSheet(
                                         .weight(1.5f)
                                         .heightIn(min = DshnSpace.TouchTarget)
                                         .pressFeedback(allowInteraction, DshnMotion.PressScale)
-                                        .testTag("acp_permission_allow_once")
+                                        .testTag(allowOnceTestTag)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -415,60 +438,71 @@ fun DshnApprovalSheet(
 
                         if (risk.level == ApprovalRiskLevel.HIGH) {
                             Text(
-                                text = tr(
-                                    "高风险操作默认需按住 900ms 逐次确认；如需调整放行范围可点下方「更多选项」。",
-                                    "High-risk actions require holding 900 ms each time. Open \"More options\" below to change scope."
-                                ),
+                                text = if (moreOptions.isNotEmpty()) {
+                                    tr(
+                                        "高风险操作默认需按住 900ms 逐次确认；如需调整放行范围可点下方「更多选项」。",
+                                        "High-risk actions require holding 900 ms each time. Open \"More options\" below to change scope."
+                                    )
+                                } else {
+                                    tr(
+                                        "高风险操作需按住 900ms 逐次确认，确保不会误点放行。",
+                                        "High-risk actions require holding 900 ms each time to prevent accidental approval."
+                                    )
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
                         }
 
-                        // Footer row: "More options" toggle + "Cancel"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (moreOptions.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { moreExpanded = !moreExpanded },
-                                    enabled = !decided,
-                                    modifier = Modifier
-                                        .heightIn(min = DshnSpace.TouchTarget)
-                                        .testTag("acp_permission_more_toggle")
-                                ) {
-                                    Text(
-                                        text = tr("更多选项", "More options"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = cs.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.ExpandMore,
-                                        contentDescription = null,
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .graphicsLayer { rotationZ = moreChevronRot }
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.width(1.dp))
-                            }
-
-                            TextButton(
-                                onClick = { dismissAndRun { onCancel() } },
-                                enabled = !decided,
-                                modifier = Modifier
-                                    .heightIn(min = DshnSpace.TouchTarget)
-                                    .testTag("acp_permission_cancel")
+                        // Footer row: "More options" toggle + optional "Cancel"
+                        if (moreOptions.isNotEmpty() || showCancelButton) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = tr("取消本轮", "Cancel"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurfaceVariant
-                                )
+                                if (moreOptions.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { moreExpanded = !moreExpanded },
+                                        enabled = !decided,
+                                        modifier = Modifier
+                                            .heightIn(min = DshnSpace.TouchTarget)
+                                            .testTag(moreToggleTestTag)
+                                    ) {
+                                        Text(
+                                            text = tr("更多选项", "More options"),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer { rotationZ = moreChevronRot }
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+
+                                if (showCancelButton) {
+                                    TextButton(
+                                        onClick = { dismissAndRun { onCancel() } },
+                                        enabled = !decided,
+                                        modifier = Modifier
+                                            .heightIn(min = DshnSpace.TouchTarget)
+                                            .testTag(cancelTestTag)
+                                    ) {
+                                        Text(
+                                            text = tr("取消本轮", "Cancel"),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
 

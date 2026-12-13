@@ -60,6 +60,8 @@ import dev.dshn.core.ui.motion.rememberSystemAnimationsEnabled
 import dev.dshn.core.ui.tierLabel
 import dev.dshn.core.ui.tr
 import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnStatusDot
 
 @Composable
 internal fun SettingsList(inner: PaddingValues, content: LazyListScope.() -> Unit) {
@@ -170,7 +172,21 @@ fun SettingsHomeScreen(
                                 !manifest.rootfsReady && !runtimeUp -> tr("环境未就绪", "Env not ready") to PillTone.WARNING
                                 else -> runtimeStateText(runtime.state)
                             }
-                            StatusPill(rt, tone, showDot = true)
+                            val runtimeDotState = when {
+                                envInstall.inProgress -> AgentDotState.Booting
+                                !manifest.rootfsReady && !runtimeUp -> AgentDotState.Idle
+                                runtime.state == RuntimeLifecycleState.HEALTHY || runtime.state == RuntimeLifecycleState.DEGRADED -> AgentDotState.Ready
+                                runtime.state == RuntimeLifecycleState.STARTING || runtime.state == RuntimeLifecycleState.STOPPING -> AgentDotState.Booting
+                                runtime.state == RuntimeLifecycleState.ERROR -> AgentDotState.Error
+                                else -> AgentDotState.Idle
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = rt)
+                                StatusPill(rt, tone, showDot = false)
+                            }
                         }
                     }
                 }

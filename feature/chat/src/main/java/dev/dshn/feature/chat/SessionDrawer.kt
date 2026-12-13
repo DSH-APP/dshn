@@ -1,6 +1,8 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +39,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,11 +77,16 @@ import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusDot
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnFilterChip
 import dev.dshn.core.ui.components.DshnSessionSkeletonList
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
+import dev.dshn.core.ui.components.DshnStatusDot
 import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -161,12 +167,15 @@ internal fun SessionDrawer(
                 modifier = Modifier.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val newChatInteraction = remember { MutableInteractionSource() }
                 FilledTonalButton(
                     onClick = onNewChat,
                     enabled = !sessionBusy,
+                    interactionSource = newChatInteraction,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
+                        .pressFeedback(newChatInteraction, DshnMotion.PressScaleLarge)
                         .testTag("drawer_new_chat_button"),
                     shape = DshnShape.M
                 ) {
@@ -175,10 +184,14 @@ internal fun SessionDrawer(
                     Text(tr("新对话", "New chat"))
                 }
                 Spacer(Modifier.width(6.dp))
+                val dirBtnInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onNewChatInDir,
                     enabled = !sessionBusy,
-                    modifier = Modifier.testTag("drawer_new_chat_dir_button")
+                    interactionSource = dirBtnInteraction,
+                    modifier = Modifier
+                        .pressFeedback(dirBtnInteraction, DshnMotion.PressScale)
+                        .testTag("drawer_new_chat_dir_button")
                 ) {
                     Icon(Icons.Rounded.CreateNewFolder, contentDescription = tr("在指定目录新建", "New chat in folder"))
                 }
@@ -392,13 +405,19 @@ internal fun SessionDrawer(
                         .heightIn(min = 48.dp)
                         .testTag("drawer_nav_settings")
                 )
-                val (stateText, tone) = runtimeStateLabel(runtimeStatus.state)
+                val (stateText, _) = runtimeStateLabel(runtimeStatus.state)
+                val runtimeDotState = when (runtimeStatus.state) {
+                    RuntimeLifecycleState.HEALTHY, RuntimeLifecycleState.DEGRADED -> AgentDotState.Ready
+                    RuntimeLifecycleState.STARTING, RuntimeLifecycleState.STOPPING -> AgentDotState.Booting
+                    RuntimeLifecycleState.ERROR -> AgentDotState.Error
+                    RuntimeLifecycleState.STOPPED -> AgentDotState.Idle
+                }
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusDot(tone, size = 7.dp, pulsing = runtimeStatus.state == RuntimeLifecycleState.STARTING)
-                    Spacer(Modifier.width(8.dp))
+                    DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         buildString {
                             append(tr("运行环境：", "Runtime: "))
@@ -478,12 +497,17 @@ private fun SessionRow(
     val title = item.title?.takeIf { it.isNotBlank() }
         ?: if (isActive) activeTitle else null
         ?: if (item.createdAt > 0) tr("对话 ", "Chat ") + timeFmt.format(Date(item.createdAt)) else tr("未命名对话", "Untitled chat")
+    val semantic = LocalDshnColors.current
+    val rowInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onOpen,
         enabled = enabled,
+        interactionSource = rowInteraction,
         shape = DshnShape.M,
         color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressFeedback(rowInteraction, DshnMotion.PressScaleLarge)
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -538,46 +562,66 @@ private fun SessionRow(
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = tr("更多", "More"), modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (isArchived) tr("取消归档", "Unarchive") else tr("归档对话", "Archive chat")) },
-                        leadingIcon = {
-                            Icon(
-                                if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = { menu = false; onToggleArchive() }
-                    )
-                    if (item.live) {
-                        DropdownMenuItem(
-                            text = { Text(tr("关闭对话（释放资源）", "Close session (free resources)")) },
-                            leadingIcon = { Icon(Icons.Rounded.Cancel, contentDescription = null) },
-                            onClick = { menu = false; onClose() }
-                        )
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = DshnShape.M,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, semantic.cardBorder)
+                ) {
+                    DshnAnchoredMenuReveal(pivotX = 1f, pivotY = 0f) {
+                        Column {
+                            var menuIdx = 0
+                            DshnStaggeredMenuItem(index = menuIdx++) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isArchived) tr("取消归档", "Unarchive") else tr("归档对话", "Archive chat")) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = { menu = false; onToggleArchive() }
+                                )
+                            }
+                            if (item.live) {
+                                DshnStaggeredMenuItem(index = menuIdx++) {
+                                    DropdownMenuItem(
+                                        text = { Text(tr("关闭对话（释放资源）", "Close session (free resources)")) },
+                                        leadingIcon = { Icon(Icons.Rounded.Cancel, contentDescription = null) },
+                                        onClick = { menu = false; onClose() }
+                                    )
+                                }
+                            }
+                            DshnStaggeredMenuItem(index = menuIdx++) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("复制对话 ID", "Copy session ID")) },
+                                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                    onClick = { menu = false; onCopyId() }
+                                )
+                            }
+                            HorizontalDivider(color = semantic.cardBorder)
+                            DshnStaggeredMenuItem(index = menuIdx) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            tr("删除对话", "Delete chat"),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = { menu = false; onDelete() }
+                                )
+                            }
+                        }
                     }
-                    DropdownMenuItem(
-                        text = { Text(tr("复制对话 ID", "Copy session ID")) },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = { menu = false; onCopyId() }
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                tr("删除对话", "Delete chat"),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = { menu = false; onDelete() }
-                    )
                 }
             }
         }

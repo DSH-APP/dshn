@@ -14,6 +14,7 @@ class DesignTokenGuardTest {
 
     private val strayRadiusRegex = Regex("""RoundedCornerShape\((\d+)\.dp\)""")
     private val rawSpRegex = Regex("""\b\d+(?:\.\d+)?\.sp\b""")
+    private val legacyControlRegex = Regex("""(?<![A-Za-z0-9_])(Switch|FilterChip|LinearProgressIndicator)\s*\(""")
 
     @Test
     fun noStrayCornerRadiiOrRawSpAcrossAppSources() {
@@ -44,6 +45,42 @@ class DesignTokenGuardTest {
 
         assertTrue(
             "UI token guard found ${violations.size} violation(s):\n${violations.joinToString("\n")}",
+            violations.isEmpty()
+        )
+    }
+
+    @Test
+    fun noLegacyMaterialControlsInFeatureScreens() {
+        val repoRoot = findRepoRoot() ?: return
+        val roots = listOf("feature", "app").map { File(repoRoot, it) }.filter { it.isDirectory }
+        val violations = mutableListOf<String>()
+
+        for (base in roots) {
+            base.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .filter {
+                    val norm = it.path.replace('\\', '/')
+                    !norm.contains("/src/test/") && !norm.contains("/src/androidTest/")
+                }
+                .forEach { file ->
+                    val rel = file.relativeTo(repoRoot).path.replace('\\', '/')
+                    file.readLines().forEachIndexed { idx, line ->
+                        val trimmed = line.trim()
+                        if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
+                        legacyControlRegex.findAll(line).forEach { m ->
+                            val replacement = when (m.groupValues[1]) {
+                                "Switch" -> "DshnSwitch"
+                                "FilterChip" -> "DshnFilterChip"
+                                else -> "DshnSetupProgress"
+                            }
+                            violations += "$rel:${idx + 1}: legacy Material3 ${m.groupValues[1]} (use $replacement)"
+                        }
+                    }
+                }
+        }
+
+        assertTrue(
+            "Legacy Material3 control guard found ${violations.size} violation(s):\n${violations.joinToString("\n")}",
             violations.isEmpty()
         )
     }
