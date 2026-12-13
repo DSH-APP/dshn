@@ -7,11 +7,12 @@ data class InferredModelDefaults(
     val maxTokens: Int,
     val supportsTools: Boolean = true,
     val supportsImage: Boolean = false,
+    val supportsAudio: Boolean = false,
     val supportsReasoning: Boolean = false
 )
 
 /**
- * Infers sensible context window, output token ceiling, vision, reasoning,
+ * Infers sensible context window, output token ceiling, multimodal (vision/audio), reasoning,
  * and tool-calling defaults for third-party OpenAI-compatible models when `/models` omits them.
  * Prevents `llm-pi-ai` from falling back to `1,000,000` context / `128,000` maxTokens which
  * many third-party OpenAI gateways reject.
@@ -29,12 +30,13 @@ object ModelCapabilityCatalog {
         val id = modelId.trim().lowercase()
         val bare = id.substringAfterLast('/')
         return when {
-            // Google Gemini 2.x / 3.x (1M context, vision + tools + reasoning)
+            // Google Gemini 2.x / 3.x (1M context, vision + audio + tools + reasoning)
             bare.startsWith("gemini-3") || bare.startsWith("gemini-2.5") -> InferredModelDefaults(
                 contextWindow = 1_048_576,
                 maxTokens = 65_536,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = true,
                 supportsReasoning = !bare.contains("flash-lite")
             )
             bare.startsWith("gemini-2.0") || bare.startsWith("gemini-1.5") -> InferredModelDefaults(
@@ -42,6 +44,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 8_192,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = true,
                 supportsReasoning = bare.contains("thinking")
             )
             // OpenAI GPT-5 / GPT-4.1 / GPT-4o / o-series
@@ -50,6 +53,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 128_000,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = bare.contains("audio") || bare.contains("realtime"),
                 supportsReasoning = true
             )
             bare.startsWith("gpt-4.1") -> InferredModelDefaults(
@@ -57,6 +61,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 32_768,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = false,
                 supportsReasoning = false
             )
             bare.startsWith("gpt-4o") || bare.startsWith("chatgpt-4o") -> InferredModelDefaults(
@@ -64,6 +69,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 16_384,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = bare.contains("audio") || bare.contains("realtime"),
                 supportsReasoning = false
             )
             bare.startsWith("o3") || bare.startsWith("o4") || bare.startsWith("o1") -> InferredModelDefaults(
@@ -71,6 +77,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 100_000,
                 supportsTools = true,
                 supportsImage = !bare.startsWith("o1-mini") && !bare.startsWith("o3-mini"),
+                supportsAudio = false,
                 supportsReasoning = true
             )
             // Anthropic Claude 3.5 / 3.7 / 4 / Sonnet / Opus / Haiku
@@ -79,6 +86,7 @@ object ModelCapabilityCatalog {
                 maxTokens = if (bare.contains("3-7") || bare.contains("3.7") || bare.contains("4") || bare.contains("sonnet-4") || bare.contains("opus-4")) 64_000 else 8_192,
                 supportsTools = true,
                 supportsImage = true,
+                supportsAudio = false,
                 supportsReasoning = bare.contains("3-7") || bare.contains("3.7") || bare.contains("4")
             )
             // DeepSeek models via third-party proxies
@@ -87,6 +95,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 32_768,
                 supportsTools = true,
                 supportsImage = false,
+                supportsAudio = false,
                 supportsReasoning = true
             )
             bare.contains("deepseek-flash") || bare.contains("deepseek-v4") -> InferredModelDefaults(
@@ -94,6 +103,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 32_768,
                 supportsTools = true,
                 supportsImage = bare.contains("flash"),
+                supportsAudio = false,
                 supportsReasoning = true
             )
             bare.contains("deepseek") -> InferredModelDefaults(
@@ -101,6 +111,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 8_192,
                 supportsTools = true,
                 supportsImage = false,
+                supportsAudio = false,
                 supportsReasoning = bare.contains("reason") || bare.contains("think")
             )
             // Qwen family (VL / Omni / QwQ / Qwen3 / Qwen2.5)
@@ -113,6 +124,7 @@ object ModelCapabilityCatalog {
                     maxTokens = 8_192,
                     supportsTools = true,
                     supportsImage = isVl,
+                    supportsAudio = isOmni || bare.contains("audio"),
                     supportsReasoning = isReason
                 )
             }
@@ -122,6 +134,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 8_192,
                 supportsTools = true,
                 supportsImage = bare.contains("4v") || bare.contains("vision") || bare.contains("4.5v") || bare.contains("4.1v"),
+                supportsAudio = bare.contains("voice") || bare.contains("audio"),
                 supportsReasoning = bare.contains("z1") || bare.contains("4.5") || bare.contains("thinking")
             )
             // Moonshot Kimi / Doubao / Grok
@@ -130,6 +143,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 16_384,
                 supportsTools = true,
                 supportsImage = bare.contains("vision") || bare.contains("vl") || bare.contains("k2.5"),
+                supportsAudio = false,
                 supportsReasoning = bare.contains("thinking") || bare.contains("k2")
             )
             bare.startsWith("grok-") -> InferredModelDefaults(
@@ -137,6 +151,7 @@ object ModelCapabilityCatalog {
                 maxTokens = 16_384,
                 supportsTools = true,
                 supportsImage = bare.contains("vision") || bare.contains("grok-2") || bare.contains("grok-3") || bare.contains("grok-4"),
+                supportsAudio = false,
                 supportsReasoning = bare.contains("mini") || bare.contains("think") || bare.contains("grok-3") || bare.contains("grok-4")
             )
             bare.startsWith("doubao-") || bare.startsWith("ep-") -> InferredModelDefaults(
@@ -144,18 +159,21 @@ object ModelCapabilityCatalog {
                 maxTokens = 8_192,
                 supportsTools = true,
                 supportsImage = bare.contains("vision") || bare.contains("1-5-thinking") || bare.contains("1.5-thinking") || bare.contains("1.6"),
+                supportsAudio = bare.contains("audio") || bare.contains("omni"),
                 supportsReasoning = bare.contains("thinking") || bare.contains("seed") || bare.contains("1.6")
             )
             // Generic heuristic from model name tokens
             else -> {
                 val hasVisionToken = bare.contains("vision") || bare.contains("-vl") || bare.contains("vl-") ||
                     bare.contains("omni") || bare.contains("multimodal") || bare.contains("pixtral")
+                val hasAudioToken = bare.contains("audio") || bare.contains("omni") || bare.contains("voice") || bare.contains("realtime")
                 val hasReasonToken = bare.contains("reason") || bare.contains("think") || bare.contains("-r1") || bare.contains("qwq")
                 InferredModelDefaults(
                     contextWindow = FALLBACK_CONTEXT_WINDOW,
                     maxTokens = FALLBACK_MAX_TOKENS,
                     supportsTools = true,
                     supportsImage = hasVisionToken,
+                    supportsAudio = hasAudioToken,
                     supportsReasoning = hasReasonToken
                 )
             }
@@ -169,6 +187,7 @@ object ModelCapabilityCatalog {
             maxTokens = entry.maxTokens?.takeIf { it > 0 } ?: inferred.maxTokens,
             supportsTools = entry.supportsTools,
             supportsImage = entry.supportsImage || inferred.supportsImage,
+            supportsAudio = entry.supportsAudio || inferred.supportsAudio,
             supportsReasoning = entry.supportsReasoning || inferred.supportsReasoning
         )
     }

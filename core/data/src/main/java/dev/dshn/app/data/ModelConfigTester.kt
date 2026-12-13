@@ -47,6 +47,7 @@ data class ModelTestCheckItem(
 data class ModelTestSuggestedPatch(
     val supportsTools: Boolean? = null,
     val supportsImage: Boolean? = null,
+    val supportsAudio: Boolean? = null,
     val compatMaxTokensField: String? = null,
     val compatSupportsStrictMode: Boolean? = null,
     val compatSupportsDeveloperRole: Boolean? = null
@@ -54,6 +55,7 @@ data class ModelTestSuggestedPatch(
     val hasChanges: Boolean
         get() = supportsTools != null ||
             supportsImage != null ||
+            supportsAudio != null ||
             compatMaxTokensField != null ||
             compatSupportsStrictMode != null ||
             compatSupportsDeveloperRole != null
@@ -74,8 +76,8 @@ data class ModelConfigTestReport(
 
 /**
  * End-to-end diagnostic tester for official DeepSeek API and third-party OpenAI-compatible models.
- * Verifies connectivity/auth, text completion, function/tool calling, and vision image input,
- * while inferring recommended `compat` overrides on gateway errors.
+ * Verifies connectivity/auth, text completion, function/tool calling, vision image input,
+ * and audio/speech support, while inferring recommended `compat` overrides on gateway errors.
  */
 object ModelConfigTester {
     private const val MAX_RESPONSE_BYTES = 512 * 1024
@@ -96,6 +98,7 @@ object ModelConfigTester {
         model: ThirdPartyModelEntry,
         testTools: Boolean = true,
         testVision: Boolean = model.supportsImage,
+        testAudio: Boolean = model.supportsAudio,
         isDeepSeekOfficial: Boolean = false
     ): ModelConfigTestReport = withContext(Dispatchers.IO) {
         val startAll = System.currentTimeMillis()
@@ -228,6 +231,7 @@ object ModelConfigTester {
         var suggestedStrictMode: Boolean? = null
         var suggestedTools: Boolean? = null
         var suggestedImage: Boolean? = null
+        var suggestedAudio: Boolean? = null
 
         val chatPayload = buildChatPayload(
             modelId = modelId,
@@ -481,9 +485,129 @@ object ModelConfigTester {
             }
         }
 
+        // 5. Audio / Speech Capability Probe
+        if (!testAudio) {
+            checks += ModelTestCheckItem(
+                id = "audio",
+                titleZh = "语音 / 音频能力",
+                titleEn = "Voice / Audio",
+                status = ModelCheckStatus.SKIPPED,
+                detailZh = if (isDeepSeekOfficial) "DeepSeek 预览版语音由内置 /v1/tools/asr 与 /v1/tools/tts 提供"
+                else "未开启语音能力（勾选语音后可测试）",
+                detailEn = if (isDeepSeekOfficial) "DeepSeek preview voice uses /v1/tools/asr and /v1/tools/tts"
+                else "Audio disabled (enable Audio to test)"
+            )
+        } else if (isDeepSeekOfficial) {
+            val ttsUrl = "${effectiveBase.removeSuffix("/v1")}/v1/tools/tts"
+            val ttsBody = buildJsonObject {
+                put("text", "你好")
+                put("voice_id", "stella")
+                put("format", "pcm")
+                put("filter_markdown", false)
+            }.toString()
+            val ttsRes = httpPostJson(ttsUrl, trimmedKey, ttsBody, binaryExpected = true)
+            checks += when {
+                ttsRes.transportError != null -> ModelTestCheckItem(
+                    id = "audio",
+                    titleZh = "DeepSeek 预览版语音 (TTS)",
+                    titleEn = "DeepSeek Preview Voice (TTS)",
+                    status = ModelCheckStatus.FAIL,
+                    detailZh = "语音接口不可达：${ttsRes.transportError}",
+                    detailEn = "Speech endpoint unreachable: ${ttsRes.transportError}",
+                    latencyMs = ttsRes.latencyMs
+                )
+                ttsRes.status == 200 -> ModelTestCheckItem(
+                    id = "audio",
+                    titleZh = "DeepSeek 预览版语音 (TTS)",
+                    titleEn = "DeepSeek Preview Voice (TTS)",
+                    status = ModelCheckStatus.PASS,
+                    detailZh = "DeepSeek 云端语音合成 (/v1/tools/tts) 可用",
+                    detailEn = "DeepSeek Cloud TTS (/v1/tools/tts) available",
+                    latencyMs = ttsRes.latencyMs
+                )
+                else -> {
+                    val err = extractErrorSnippet(ttsRes.body)
+                    ModelTestCheckItem(
+                        id = "audio",
+                        titleZh = "DeepSeek 预览版语音 (TTS)",
+                        titleEn = "DeepSeek Preview Voice (TTS)",
+                        status = ModelCheckStatus.WARN,
+                        detailZh = "HTTP ${ttsRes.status}（将自动回退 Android 系统语音）：${err.ifBlank { "端点未开放或未授权" }}",
+                        detailEn = "HTTP ${ttsRes.status} (will fall back to Android TTS): ${err.ifBlank { "Unavailable" }}",
+                        latencyMs = ttsRes.latencyMs,
+                        rawSnippet = err.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+        } else if (chatPassed) {
+            val wavBase64 = TINY_SILENT_WAV_BASE64
+            val audioPayload = buildChatPayload(
+                modelId = modelId,
+                maxTokensField = maxTokField,
+                maxTokens = 32,
+                messages = buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", "Confirm you received this audio clip by replying OK.")
+                            })
+                            add(buildJsonObject {
+                                put("type", "input_audio")
+                                putJsonObject("input_audio") {
+                                    put("data", wavBase64)
+                                    put("format", "wav")
+                                }
+                            })
+                        }
+                    })
+                }
+            )
+            val audioRes = httpPostJson(chatUrl, trimmedKey, audioPayload)
+            checks += when {
+                audioRes.transportError != null -> ModelTestCheckItem(
+                    id = "audio",
+                    titleZh = "音频输入 (input_audio)",
+                    titleEn = "Audio Input (input_audio)",
+                    status = ModelCheckStatus.FAIL,
+                    detailZh = "请求失败：${audioRes.transportError}",
+                    detailEn = "Request failed: ${audioRes.transportError}",
+                    latencyMs = audioRes.latencyMs
+                )
+                audioRes.status in 200..299 -> {
+                    if (!model.supportsAudio) suggestedAudio = true
+                    ModelTestCheckItem(
+                        id = "audio",
+                        titleZh = "音频输入 (input_audio)",
+                        titleEn = "Audio Input (input_audio)",
+                        status = ModelCheckStatus.PASS,
+                        detailZh = "模型接受 OpenAI input_audio 音频块",
+                        detailEn = "Model accepted OpenAI input_audio payload",
+                        latencyMs = audioRes.latencyMs
+                    )
+                }
+                else -> {
+                    val err = extractErrorSnippet(audioRes.body)
+                    if (model.supportsAudio) suggestedAudio = false
+                    ModelTestCheckItem(
+                        id = "audio",
+                        titleZh = "音频输入 (input_audio)",
+                        titleEn = "Audio Input (input_audio)",
+                        status = ModelCheckStatus.WARN,
+                        detailZh = "网关不支持 chat input_audio（HTTP ${audioRes.status}），语音输入仍会通过转写文本发送：${err.ifBlank { audioRes.body.take(120) }}",
+                        detailEn = "Gateway rejected input_audio (HTTP ${audioRes.status}); voice input still works via STT text",
+                        latencyMs = audioRes.latencyMs,
+                        rawSnippet = err.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+        }
+
         val patch = ModelTestSuggestedPatch(
             supportsTools = suggestedTools,
             supportsImage = suggestedImage,
+            supportsAudio = suggestedAudio,
             compatMaxTokensField = suggestedMaxTokensField,
             compatSupportsStrictMode = suggestedStrictMode
         ).takeIf { it.hasChanges }
@@ -613,7 +737,7 @@ object ModelConfigTester {
                 0,
                 "",
                 System.currentTimeMillis() - t0,
-                t.message ?: t::class.java.simpleName,
+                formatNetworkFailureMessage(t, urlStr),
                 sslFailure = t.isSslFailure()
             )
         }
@@ -660,7 +784,7 @@ object ModelConfigTester {
                 0,
                 "",
                 System.currentTimeMillis() - t0,
-                t.message ?: t::class.java.simpleName,
+                formatNetworkFailureMessage(t, urlStr),
                 sslFailure = t.isSslFailure()
             )
         }
@@ -732,10 +856,45 @@ object ModelConfigTester {
         Base64.getEncoder().encodeToString(png.toByteArray())
     }
 
+    /** Generates a canonical 0.2s 16 kHz mono PCM16 silent WAV as canonical base64. */
+    internal val TINY_SILENT_WAV_BASE64: String by lazy {
+        val sampleRate = 16_000
+        val numSamples = 3_200 // 200ms
+        val dataBytes = numSamples * 2
+        val out = ByteArrayOutputStream(44 + dataBytes)
+        out.write("RIFF".toByteArray(Charsets.US_ASCII))
+        out.write(intToLe4(36 + dataBytes))
+        out.write("WAVE".toByteArray(Charsets.US_ASCII))
+        out.write("fmt ".toByteArray(Charsets.US_ASCII))
+        out.write(intToLe4(16))
+        out.write(shortToLe2(1)) // PCM
+        out.write(shortToLe2(1)) // mono
+        out.write(intToLe4(sampleRate))
+        out.write(intToLe4(sampleRate * 2))
+        out.write(shortToLe2(2))
+        out.write(shortToLe2(16))
+        out.write("data".toByteArray(Charsets.US_ASCII))
+        out.write(intToLe4(dataBytes))
+        out.write(ByteArray(dataBytes))
+        Base64.getEncoder().encodeToString(out.toByteArray())
+    }
+
     private fun intToBe4(v: Int): ByteArray = byteArrayOf(
         ((v ushr 24) and 0xFF).toByte(),
         ((v ushr 16) and 0xFF).toByte(),
         ((v ushr 8) and 0xFF).toByte(),
         (v and 0xFF).toByte()
+    )
+
+    private fun intToLe4(v: Int): ByteArray = byteArrayOf(
+        (v and 0xFF).toByte(),
+        ((v ushr 8) and 0xFF).toByte(),
+        ((v ushr 16) and 0xFF).toByte(),
+        ((v ushr 24) and 0xFF).toByte()
+    )
+
+    private fun shortToLe2(v: Int): ByteArray = byteArrayOf(
+        (v and 0xFF).toByte(),
+        ((v ushr 8) and 0xFF).toByte()
     )
 }

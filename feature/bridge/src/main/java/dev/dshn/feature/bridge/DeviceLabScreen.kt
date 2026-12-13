@@ -26,15 +26,12 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,8 +56,6 @@ import dev.dshn.app.security.AdbArgvPolicy
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.core.ui.AppStrings
 import dev.dshn.core.ui.CopyableCodeBox
-import dev.dshn.core.ui.DshnHeroCard
-import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.DshnSectionCard
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
@@ -75,6 +70,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.text.SimpleDateFormat
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSetupProgress
+import dev.dshn.core.ui.components.DshnSwitch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -169,88 +168,95 @@ fun DeviceLabScreen(
 
     SecondaryScaffold(
         title = tr("设备桥调试台", "Device bridge lab"),
-        subtitle = tr("ADB / Root / 审计链路手动点测", "ADB / Root / Audit manual harness"),
         onBack = onBack
     ) { inner ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                DshnHeroCard(highlighted = true) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Surface(
+                    shape = DshnShape.L,
+                    color = semantic.heroBg,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DshnIconWell(
-                            icon = Icons.Default.DeveloperBoard,
-                            tint = MaterialTheme.colorScheme.primary,
-                            size = 42.dp,
-                            cornerRadius = 13.dp,
-                            iconSize = 21.dp
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                strings.labTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeveloperBoard,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                strings.labSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    strings.labTitle,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    strings.labSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            StatusPill(
+                                text = if (settings.bridgeEnabled) "MCP: ON" else "MCP: OFF",
+                                tone = if (settings.bridgeEnabled) PillTone.SUCCESS else PillTone.NEUTRAL,
+                                showDot = true
+                            )
+                            StatusPill(
+                                text = when {
+                                    adbProbe.authorized -> "ADB: AUTHORIZED"
+                                    !settings.lastAdbEndpoint.isNullOrBlank() -> "ADB: ${settings.lastAdbEndpoint}"
+                                    else -> "ADB: UNCONFIGURED"
+                                },
+                                tone = when {
+                                    adbProbe.authorized -> PillTone.SUCCESS
+                                    !settings.lastAdbEndpoint.isNullOrBlank() -> PillTone.INFO
+                                    else -> PillTone.WARNING
+                                },
+                                showDot = true
+                            )
+                            StatusPill(
+                                text = if (settings.requirePerCallConfirmation) "Confirm: ON" else "Confirm: OFF",
+                                tone = if (settings.requirePerCallConfirmation) PillTone.INFO else PillTone.WARNING
+                            )
+                            StatusPill(
+                                text = if (accConnected) "Acc: ON" else "Acc: OFF (Skipped)",
+                                tone = PillTone.NEUTRAL
+                            )
+                            StatusPill(
+                                text = when (rootAuth.status) {
+                                    RootAuthStatus.AUTHORIZED -> "Root: AUTHORIZED"
+                                    RootAuthStatus.NO_SU_BINARY -> "Root: NO SU"
+                                    RootAuthStatus.DENIED -> "Root: DENIED"
+                                    RootAuthStatus.REVOKED -> "Root: REVOKED"
+                                    else -> "Root: LOCKED"
+                                },
+                                tone = when (rootAuth.status) {
+                                    RootAuthStatus.AUTHORIZED -> PillTone.SUCCESS
+                                    RootAuthStatus.DENIED, RootAuthStatus.ERROR -> PillTone.ERROR
+                                    else -> PillTone.NEUTRAL
+                                },
+                                showDot = true
                             )
                         }
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        StatusPill(
-                            text = if (settings.bridgeEnabled) "MCP: ON" else "MCP: OFF",
-                            tone = if (settings.bridgeEnabled) PillTone.SUCCESS else PillTone.NEUTRAL,
-                            showDot = true
-                        )
-                        StatusPill(
-                            text = when {
-                                adbProbe.authorized -> "ADB: AUTHORIZED"
-                                !settings.lastAdbEndpoint.isNullOrBlank() -> "ADB: ${settings.lastAdbEndpoint}"
-                                else -> "ADB: UNCONFIGURED"
-                            },
-                            tone = when {
-                                adbProbe.authorized -> PillTone.SUCCESS
-                                !settings.lastAdbEndpoint.isNullOrBlank() -> PillTone.INFO
-                                else -> PillTone.WARNING
-                            },
-                            showDot = true
-                        )
-                        StatusPill(
-                            text = if (settings.requirePerCallConfirmation) "Confirm: ON" else "Confirm: OFF",
-                            tone = if (settings.requirePerCallConfirmation) PillTone.INFO else PillTone.WARNING
-                        )
-                        StatusPill(
-                            text = if (accConnected) "Acc: ON" else "Acc: OFF (Skipped)",
-                            tone = PillTone.NEUTRAL
-                        )
-                        StatusPill(
-                            text = when (rootAuth.status) {
-                                RootAuthStatus.AUTHORIZED -> "Root: AUTHORIZED"
-                                RootAuthStatus.NO_SU_BINARY -> "Root: NO SU"
-                                RootAuthStatus.DENIED -> "Root: DENIED"
-                                RootAuthStatus.REVOKED -> "Root: REVOKED"
-                                else -> "Root: LOCKED"
-                            },
-                            tone = when (rootAuth.status) {
-                                RootAuthStatus.AUTHORIZED -> PillTone.SUCCESS
-                                RootAuthStatus.DENIED, RootAuthStatus.ERROR -> PillTone.ERROR
-                                else -> PillTone.NEUTRAL
-                            },
-                            showDot = true
-                        )
                     }
                 }
             }
@@ -312,7 +318,7 @@ fun DeviceLabScreen(
                     ) { v -> vm.updateSettings { it.copy(requirePerCallConfirmation = v) } }
 
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = DshnShape.S,
                         color = semantic.subtleBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -410,7 +416,7 @@ fun DeviceLabScreen(
 
                     if (adbPairing.message.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = DshnShape.S,
                             color = when {
                                 adbPairing.isError -> MaterialTheme.colorScheme.errorContainer
                                 adbPairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED -> semantic.successContainer
@@ -457,10 +463,10 @@ fun DeviceLabScreen(
                             AdbTransportMode.PLAIN_TCP to "PLAIN_TCP (pc tcpip)",
                             AdbTransportMode.TLS to "TLS (无线调试)"
                         ).forEach { (mode, label) ->
-                            FilterChip(
+                            DshnFilterChip(
                                 selected = settings.adbTransportMode == mode,
                                 onClick = { vm.setAdbTransportMode(mode) },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                label = label
                             )
                         }
                     }
@@ -535,12 +541,17 @@ fun DeviceLabScreen(
                     }
 
                     if (adbProbe.probing) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        DshnSetupProgress(
+                            title = "正在握手并校验 ADB 授权…",
+                            fraction = 0f,
+                            counterText = "",
+                            indeterminate = true
+                        )
                     }
 
                     if (adbProbe.summary.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = DshnShape.S,
                             color = when {
                                 adbProbe.probing -> MaterialTheme.colorScheme.primaryContainer
                                 adbProbe.isError -> MaterialTheme.colorScheme.errorContainer
@@ -629,6 +640,6 @@ private fun LabToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        DshnSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

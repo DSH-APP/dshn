@@ -15,27 +15,34 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.Proxy
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 /**
- * Returns true when [host] refers to the device's local loopback interface
- * (`localhost`, `*.localhost`, `127.x.x.x`, `::1`, `0:0:0:0:0:0:0:1`).
+ * The only hosts DSHN treats as "this device". The same three names are allowed for cleartext in
+ * `app/src/main/res/xml/network_security_config.xml` and appended to `NO_PROXY` inside the container
+ * ([mergeLoopbackNoProxy]), so a base URL the app accepts as local is also reachable over plain HTTP
+ * and never sent through the user's proxy. `LoopbackThirdPartyTest` keeps the three places in sync.
  */
+val LOOPBACK_HOSTS: List<String> = listOf("localhost", "127.0.0.1", "::1")
+
+/** Returns true when [host] is one of [LOOPBACK_HOSTS] (IPv6 may be bracketed, case is ignored). */
 fun isLoopbackHost(host: String?): Boolean {
     val clean = host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: return false
-    if (clean.isEmpty()) return false
-    if (clean == "localhost" || clean.endsWith(".localhost")) return true
-    if (clean == "::1" || clean == "0:0:0:0:0:0:0:1") return true
-    val parts = clean.split('.')
-    if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
-        return parts[0] == "127"
-    }
-    return false
+    return clean in LOOPBACK_HOSTS
 }
+
+/** Appends [LOOPBACK_HOSTS] to an inherited `NO_PROXY` value, keeping the user's entries first. */
+fun mergeLoopbackNoProxy(existing: String?): String =
+    (existing.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() } + LOOPBACK_HOSTS)
+        .distinct()
+        .joinToString(",")
 
 /** Returns true when [baseUrl] points to a local loopback host. */
 fun isLoopbackBaseUrl(baseUrl: String): Boolean {
@@ -54,6 +61,34 @@ internal fun Throwable.isSslFailure(): Boolean {
         depth++
     }
     return false
+}
+
+/**
+ * Classifies network exceptions into accurate, actionable diagnostics separating DNS resolution
+ * failures (`UnknownHostException`), timeouts, connection refusals, cleartext HTTP blocks, and TLS
+ * handshake / DNS-poisoning mismatches.
+ */
+fun formatNetworkFailureMessage(t: Throwable, urlOrHost: String? = null): String {
+    val host = urlOrHost?.trim()?.let { raw ->
+        if (raw.contains("://")) runCatching { URI(raw).host }.getOrNull() ?: raw else raw
+    }?.takeIf { it.isNotBlank() }
+    val target = host?.let { "「$it」" }.orEmpty()
+    val chain = generateSequence(t) { it.cause }.take(8).toList()
+    val combinedMsg = chain.mapNotNull { it.message }.joinToString(" | ")
+
+    return when {
+        chain.any { it is UnknownHostException } ->
+            "DNS 解析失败（无法解析主机$target）：请检查网络连接、VPN/私人 DNS 或局域网域名是否可达"
+        combinedMsg.contains("Cleartext HTTP traffic", ignoreCase = true) ->
+            "系统禁止非本机明文 HTTP 访问$target：局域网或远程接口请改用 HTTPS（本机仅 127.0.0.1/localhost 允许 HTTP）"
+        chain.any { it is SocketTimeoutException } ->
+            "网络连接超时$target：请检查网络波动、VPN 代理或目标服务是否响应"
+        chain.any { it is ConnectException } ->
+            "连接被拒绝$target：请确认目标端口已启动且未被防火墙拦截"
+        chain.any { it is SSLException } ->
+            "TLS/SSL 握手失败$target：可能存在证书不匹配、代理劫持或 DNS 解析异常"
+        else -> t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+    }
 }
 
 /**
@@ -149,7 +184,8 @@ object ThirdPartyModelFetcher {
                 fetchModelsFromEndpoint(endpoint, apiKey) to normalizedBase
             } catch (err: Throwable) {
                 if (!err.isSslFailure()) throw err
-                val fallbackBase = loopbackHttpFallbackUrl(normalizedBase) ?: throw err
+                val fallbackBase = loopbackHttpFallbackUrl(normalizedBase)
+                    ?: throw IllegalStateException(formatNetworkFailureMessage(err, endpoint), err)
                 val fallbackEndpoint = buildModelsEndpointUrl(fallbackBase)
                 fetchModelsFromEndpoint(fallbackEndpoint, apiKey) to fallbackBase
             }
@@ -191,6 +227,12 @@ object ThirdPartyModelFetcher {
                 throw IllegalStateException("接口返回成功但未解析到任何模型，请检查接口格式或手动添加模型 ID")
             }
             return parsed
+        } catch (t: IllegalStateException) {
+            throw t
+        } catch (t: SSLException) {
+            throw t
+        } catch (t: Throwable) {
+            throw IllegalStateException(formatNetworkFailureMessage(t, endpoint), t)
         } finally {
             conn.disconnect()
         }
@@ -266,6 +308,7 @@ object ThirdPartyModelFetcher {
             "outputTokenLimit"
         )
         val supportsImage = detectModality(obj, "image", flagKeys = listOf("vision", "supports_vision"))
+        val supportsAudio = detectModality(obj, "audio", flagKeys = listOf("audio", "supports_audio"))
         val supportsReasoning = detectBooleanFlag(obj, "reasoning", "supports_reasoning", "thinking")
 
         return ModelCapabilityCatalog.enrichFetchedModel(
@@ -277,6 +320,7 @@ object ThirdPartyModelFetcher {
                 maxTokens = maxTokens,
                 supportsTools = true,
                 supportsImage = supportsImage,
+                supportsAudio = supportsAudio,
                 supportsReasoning = supportsReasoning
             )
         )
@@ -343,6 +387,7 @@ object ThirdPartyModelFetcher {
                     maxTokens = prev.maxTokens ?: f.maxTokens,
                     supportsTools = prev.supportsTools,
                     supportsImage = prev.supportsImage || f.supportsImage,
+                    supportsAudio = prev.supportsAudio || f.supportsAudio,
                     supportsReasoning = prev.supportsReasoning || f.supportsReasoning,
                     compatMaxTokensField = prev.compatMaxTokensField,
                     compatSupportsStrictMode = prev.compatSupportsStrictMode,

@@ -1,8 +1,10 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -45,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -57,10 +60,15 @@ import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
-import dev.dshn.core.ui.PillTone
-import dev.dshn.core.ui.StatusDot
-import dev.dshn.core.ui.toneAccent
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
+import dev.dshn.core.ui.components.DshnStatusDot
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 /**
  * Sets one ACP config option. [onResult] receives the complete option list after the change,
@@ -351,82 +359,77 @@ internal fun ModelStatusPill(
     if (model == null) {
         when (resolveModelPillFallback(runtimeState, hasModelCredential, fastChatReady, readOnly, sessionBusy)) {
             ModelPillFallbackKind.NO_CREDENTIAL -> ModelPillTrigger(
-                tone = PillTone.WARNING,
+                dotState = AgentDotState.Idle,
                 label = tr("未配置模型", "Model not set"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = onOpenModelSettings,
                 modifier = modifier
             )
             ModelPillFallbackKind.READ_ONLY -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Idle,
                 label = tr("只读对话", "Read-only chat"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.STOPPING -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Booting,
                 label = tr("正在停止…", "Stopping…"),
                 expanded = false,
-                pulsing = true,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.SESSION_DISCONNECTED -> ModelPillTrigger(
-                tone = PillTone.ERROR,
+                dotState = AgentDotState.Error,
                 label = tr("对话未连接，点按重试", "Chat not connected, tap to retry"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = onRetryAttach,
                 modifier = modifier
             )
             ModelPillFallbackKind.STARTING -> ModelPillTrigger(
-                tone = PillTone.WARNING,
+                dotState = AgentDotState.Booting,
                 label = tr("正在启动…", "Starting…"),
                 expanded = false,
-                pulsing = true,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.START_FAILED -> ModelPillTrigger(
-                tone = PillTone.ERROR,
+                dotState = AgentDotState.Error,
                 label = tr("启动失败", "Failed to start"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
             ModelPillFallbackKind.NOT_STARTED -> ModelPillTrigger(
-                tone = PillTone.NEUTRAL,
+                dotState = AgentDotState.Idle,
                 label = tr("未启动", "Not started"),
                 expanded = false,
-                pulsing = false,
                 chevron = false,
                 onClick = null,
                 modifier = modifier
             )
         }
     } else {
-        val tone = when {
-            fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY -> PillTone.SUCCESS
-            runtimeState == RuntimeLifecycleState.DEGRADED -> PillTone.WARNING
-            runtimeState == RuntimeLifecycleState.ERROR -> PillTone.ERROR
-            else -> PillTone.NEUTRAL
+        val dotState = when {
+            runtimeState == RuntimeLifecycleState.ERROR -> AgentDotState.Error
+            runtimeState == RuntimeLifecycleState.STARTING -> AgentDotState.Booting
+            streaming && (fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED) ->
+                AgentDotState.Busy
+            fastChatReady || runtimeState == RuntimeLifecycleState.HEALTHY || runtimeState == RuntimeLifecycleState.DEGRADED ->
+                AgentDotState.Ready
+            else -> AgentDotState.Idle
         }
         ModelEffortMenu(model, groups.effort, onSetOption) { expanded, label, onClick ->
             ModelPillTrigger(
-                tone = tone,
+                dotState = dotState,
                 label = label,
                 expanded = expanded,
-                pulsing = streaming && tone == PillTone.SUCCESS,
                 chevron = true,
                 onClick = onClick,
                 modifier = modifier
@@ -437,33 +440,45 @@ internal fun ModelStatusPill(
 
 @Composable
 private fun ModelPillTrigger(
-    tone: PillTone,
+    dotState: AgentDotState,
     label: String,
     expanded: Boolean,
-    pulsing: Boolean,
     chevron: Boolean,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    val dotColor = toneAccent(tone)
+    val timing = currentMotionTiming()
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "modelChevron"
+    )
+    val dotStateDesc = when (dotState) {
+        AgentDotState.Idle -> tr("未启动", "Idle")
+        AgentDotState.Booting -> tr("启动中", "Starting")
+        AgentDotState.Ready -> tr("就绪", "Ready")
+        AgentDotState.Busy -> tr("工作中", "Working")
+        AgentDotState.Error -> tr("出错", "Error")
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
+                        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .testTag("model_menu_chip")
             .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(dotColor.copy(alpha = 0.18f))
-            )
-            StatusDot(tone, size = 8.dp, pulsing = pulsing)
-        }
-        Spacer(Modifier.width(8.dp))
+        DshnStatusDot(state = dotState, dotSize = 8.dp, stateLabel = dotStateDesc)
+        Spacer(Modifier.width(6.dp))
         Text(
             label,
             style = MaterialTheme.typography.titleMedium,
@@ -475,9 +490,11 @@ private fun ModelPillTrigger(
         if (chevron && onClick != null) {
             Spacer(Modifier.width(2.dp))
             Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRot },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -504,22 +521,24 @@ internal fun OptionMenuChip(opt: AcpConfigOption, onSetOption: SetConfigOption) 
             Column(Modifier.width(width).padding(vertical = 6.dp)) {
                 MenuHeader(if (isEffort) tr("思考强度", "Reasoning effort") else opt.name)
                 var lastGroup: String? = null
-                for (choice in opt.choices) {
+                opt.choices.forEachIndexed { idx, choice ->
                     if (choice.group.isNotBlank() && choice.group != lastGroup) {
                         lastGroup = choice.group
                         MenuHeader(choice.group)
                     }
                     val (name, desc) = if (isEffort) effortLabel(choice) else choice.name to choice.description
-                    ChoiceRow(
-                        title = name,
-                        description = desc,
-                        selected = choice.value == opt.currentValue,
-                        tag = "config_menu_item_${opt.id}_${choice.value}",
-                        onClick = {
-                            if (choice.value != opt.currentValue) onSetOption(opt.id, choice.value) { }
-                            expanded = false
-                        }
-                    )
+                    DshnStaggeredMenuItem(index = idx) {
+                        ChoiceRow(
+                            title = name,
+                            description = desc,
+                            selected = choice.value == opt.currentValue,
+                            tag = "config_menu_item_${opt.id}_${choice.value}",
+                            onClick = {
+                                if (choice.value != opt.currentValue) onSetOption(opt.id, choice.value) { }
+                                expanded = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -529,11 +548,21 @@ internal fun OptionMenuChip(opt: AcpConfigOption, onSetOption: SetConfigOption) 
 @Composable
 private fun MenuChip(icon: ImageVector, label: String, expanded: Boolean, tag: String, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val interactionSource = remember { MutableInteractionSource() }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = timing.spring(DshnMotion.Snappy),
+        label = "menuChipChevron"
+    )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        interactionSource = interactionSource,
+        shape = DshnShape.Full,
         color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else semantic.subtleBg,
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale)
+            .testTag(tag)
     ) {
         Row(
             modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -549,9 +578,11 @@ private fun MenuChip(icon: ImageVector, label: String, expanded: Boolean, tag: S
                 modifier = Modifier.widthIn(min = 72.dp, max = 200.dp)
             )
             Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronRot },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -563,12 +594,14 @@ private fun MenuPopup(expanded: Boolean, onDismiss: () -> Unit, content: @Compos
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(16.dp),
+        shape = DshnShape.M,
         containerColor = MaterialTheme.colorScheme.surface,
         shadowElevation = 8.dp,
         border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder)
     ) {
-        content()
+        DshnAnchoredMenuReveal(pivotX = 0.5f, pivotY = 0f) {
+            content()
+        }
     }
 }
 
@@ -595,35 +628,37 @@ private fun ModelList(
 ) {
     Column(modifier.padding(vertical = 6.dp)) {
         var lastGroup: String? = null
-        for (choice in option.choices) {
+        option.choices.forEachIndexed { idx, choice ->
             if (choice.group.isNotBlank() && choice.group != lastGroup) {
                 lastGroup = choice.group
                 MenuHeader(choice.group)
             }
             val selected = choice.value == option.currentValue
-            ChoiceRow(
-                title = choice.name,
-                description = "",
-                selected = selected,
-                tag = "model_menu_item_${choice.value}",
-                trailing = when {
-                    pendingValue == choice.value -> {
-                        { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
-                    }
-                    showChevron -> {
-                        {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = tr("选择思考强度", "Choose reasoning effort"),
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+            DshnStaggeredMenuItem(index = idx) {
+                ChoiceRow(
+                    title = choice.name,
+                    description = "",
+                    selected = selected,
+                    tag = "model_menu_item_${choice.value}",
+                    trailing = when {
+                        pendingValue == choice.value -> {
+                            { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
                         }
-                    }
-                    else -> null
-                },
-                onClick = { onTap(choice.value) }
-            )
+                        showChevron -> {
+                            {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = tr("选择思考强度", "Choose reasoning effort"),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        else -> null
+                    },
+                    onClick = { onTap(choice.value) }
+                )
+            }
         }
     }
 }
@@ -639,10 +674,13 @@ private fun EffortList(
 ) {
     Column(modifier.padding(vertical = 6.dp)) {
         if (onBack != null) {
+            val backInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onBack)
+                    .pressFeedback(backInteraction, DshnMotion.PressScaleLarge)
+                    .clickable(interactionSource = backInteraction, indication = null, onClick = onBack)
+                    .heightIn(min = 48.dp)
                     .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
                     .testTag("model_menu_back"),
                 verticalAlignment = Alignment.CenterVertically
@@ -688,16 +726,18 @@ private fun EffortList(
             )
             // While switching, keep the old list in place (dimmed, not tappable) so the menu does not jump.
             else -> Column(Modifier.alpha(if (loading) 0.38f else 1f)) {
-                for (choice in option.choices) {
+                option.choices.forEachIndexed { idx, choice ->
                     val (name, desc) = effortLabel(choice)
-                    ChoiceRow(
-                        title = name,
-                        description = desc,
-                        selected = choice.value == option.currentValue,
-                        enabled = !loading,
-                        tag = "effort_menu_item_${choice.value.ifEmpty { "default" }}",
-                        onClick = { onTap(choice.value) }
-                    )
+                    DshnStaggeredMenuItem(index = idx) {
+                        ChoiceRow(
+                            title = name,
+                            description = desc,
+                            selected = choice.value == option.currentValue,
+                            enabled = !loading,
+                            tag = "effort_menu_item_${choice.value.ifEmpty { "default" }}",
+                            onClick = { onTap(choice.value) }
+                        )
+                    }
                 }
             }
         }
@@ -715,13 +755,15 @@ private fun ChoiceRow(
     onClick: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .pressFeedback(interactionSource, DshnMotion.PressScaleLarge)
+            .clip(DshnShape.S)
             .then(if (selected) Modifier.background(semantic.subtleBg) else Modifier)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(start = 10.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
             .testTag(tag),

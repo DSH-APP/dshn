@@ -8,15 +8,18 @@ import androidx.lifecycle.viewModelScope
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.AppSettings
+import dev.dshn.app.data.AsrMode
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.runtime.AsrEngine
 import dev.dshn.app.runtime.ContainerUploads
 import dev.dshn.app.runtime.ContextInspectSnapshot
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.ImageAttachmentProcessor
+import dev.dshn.app.runtime.PendingAcpPermissionUi
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
@@ -26,6 +29,8 @@ import dev.dshn.app.runtime.SlashCommandDescriptor
 import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiPendingUpload
+import dev.dshn.app.runtime.VoiceManager
+import dev.dshn.app.runtime.VoiceUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +45,7 @@ class ChatViewModel(
     settingsStore: SettingsStore,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
     private val environmentCoordinator: EnvironmentCoordinator,
+    private val voiceManager: VoiceManager,
     private val clipboardHelper: ClipboardHelper,
     private val statusBannerBus: StatusBannerBus
 ) : ViewModel() {
@@ -68,9 +74,16 @@ class ChatViewModel(
     val sessionsLoading: StateFlow<Boolean> = runtimeSessionCoordinator.sessionsLoading
     val sessionsError: StateFlow<String?> = runtimeSessionCoordinator.sessionsError
     val sessionsAwaitingInput: StateFlow<Set<String>> = runtimeSessionCoordinator.sessionsAwaitingInput
+    val pendingPermission: StateFlow<PendingAcpPermissionUi?> = runtimeSessionCoordinator.pendingPermission
     val activeSessionApprovals: StateFlow<SessionApprovalSnapshot> = runtimeSessionCoordinator.activeSessionApprovals
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
+    val voiceState: StateFlow<VoiceUiState> = voiceManager.state
+    val planMode: StateFlow<dev.dshn.app.runtime.UiPlanModeState> = runtimeSessionCoordinator.planMode
+    val sessionTodos: StateFlow<List<dev.dshn.app.runtime.UiTodoItem>> = runtimeSessionCoordinator.sessionTodos
+    val sessionGoal: StateFlow<dev.dshn.app.runtime.UiGoalState?> = runtimeSessionCoordinator.sessionGoal
+    val lastCompletedAssistantMessage: StateFlow<Pair<String, String>?> =
+        runtimeSessionCoordinator.lastCompletedAssistantMessage
     val nativeFastChatAvailable: Boolean get() = runtimeSessionCoordinator.nativeFastChatAvailable
     val nativeEngineInfo: String get() = runtimeSessionCoordinator.nativeEngineInfo
 
@@ -266,6 +279,40 @@ class ChatViewModel(
         if (_pendingFiles.value.isNotEmpty()) clearPendingFiles(deleteStaged = true)
     }
 
+    fun startVoiceRecording() {
+        voiceManager.startRecording { msg ->
+            statusBannerBus.showLocalized(msg, msg)
+        }
+    }
+
+    fun cancelVoiceRecording() = voiceManager.cancelRecording()
+
+    fun stopVoiceRecordingAndTranscribe(onTranscript: (String) -> Unit) =
+        voiceManager.stopRecordingAndTranscribe(onTranscript)
+
+    fun startSystemSpeechDictation(isZh: Boolean, onTranscript: (String) -> Unit) =
+        voiceManager.startSystemSpeechDictation(isZh, onTranscript)
+
+    /** Ends an active system-recognizer dictation session early (see [VoiceManager.finishSystemDictation]). */
+    fun finishSystemDictation() = voiceManager.finishSystemDictation()
+
+    /** Which engine the next mic tap should use; see [VoiceManager.resolveAsrEngineForNextTap]. */
+    fun resolveAsrEngineForNextTap(): AsrEngine = voiceManager.resolveAsrEngineForNextTap()
+
+    fun setAsrMode(mode: AsrMode) = voiceManager.setAsrMode(mode)
+
+    fun toggleReadAloud(messageId: String, markdownText: String, isZh: Boolean) =
+        voiceManager.toggleReadAloud(messageId, markdownText, isZh)
+
+    fun speakMessage(messageId: String, markdownText: String, isZh: Boolean) =
+        voiceManager.speakMessage(messageId, markdownText, isZh)
+
+    fun stopSpeaking() = voiceManager.stopSpeaking()
+
+    fun setTtsVoice(voice: String) = voiceManager.setTtsVoice(voice)
+
+    fun setAutoReadAloud(enabled: Boolean) = voiceManager.setAutoReadAloud(enabled)
+
     fun refreshSessions() = runtimeSessionCoordinator.refreshSessions()
 
     fun startNewChat(cwd: String? = null) = runtimeSessionCoordinator.startNewChat(cwd)
@@ -309,6 +356,9 @@ class ChatViewModel(
 
     fun retryLastPrompt() = runtimeSessionCoordinator.retryLastPrompt()
 
+    /** Loads pictures restored from session history on demand (they carry only DSH's attachment reference). */
+    val historyImageLoader = HistoryImageLoader { ref -> runtimeSessionCoordinator.loadAttachmentImage(ref) }
+
     fun cancelActivePrompt() = runtimeSessionCoordinator.cancelActivePrompt()
 
     fun setConfigOption(
@@ -318,6 +368,10 @@ class ChatViewModel(
     ) = runtimeSessionCoordinator.setConfigOption(configId, value, onResult)
 
     fun inspectActiveContext() = runtimeSessionCoordinator.inspectActiveContext()
+
+    fun setPlanMode(active: Boolean) = runtimeSessionCoordinator.setPlanMode(active)
+
+    fun controlGoal(action: String) = runtimeSessionCoordinator.controlGoal(action)
 
     fun setAcpApprovalPolicy(policy: AcpApprovalPolicy) = runtimeSessionCoordinator.setAcpApprovalPolicy(policy)
 
@@ -338,6 +392,7 @@ class ChatViewModel(
         private val settingsStore: SettingsStore,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
         private val environmentCoordinator: EnvironmentCoordinator,
+        private val voiceManager: VoiceManager,
         private val clipboardHelper: ClipboardHelper,
         private val statusBannerBus: StatusBannerBus
     ) : ViewModelProvider.Factory {
@@ -348,6 +403,7 @@ class ChatViewModel(
                 settingsStore = settingsStore,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,
                 environmentCoordinator = environmentCoordinator,
+                voiceManager = voiceManager,
                 clipboardHelper = clipboardHelper,
                 statusBannerBus = statusBannerBus
             ) as T

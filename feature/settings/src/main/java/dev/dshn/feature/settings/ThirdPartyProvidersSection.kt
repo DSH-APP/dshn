@@ -32,14 +32,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,13 +59,17 @@ import dev.dshn.app.data.ThirdPartyModelEntry
 import dev.dshn.app.data.ThirdPartyProviderConfig
 import dev.dshn.app.data.isLoopbackBaseUrl
 import dev.dshn.core.ui.ConfirmDialog
-import dev.dshn.core.ui.DshnIconWell
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSecretField
+import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -126,11 +128,13 @@ internal fun ThirdPartyProvidersSection(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DshnIconWell(
-                        icon = Icons.Rounded.Hub,
-                        tint = MaterialTheme.colorScheme.primary
+                    Icon(
+                        Icons.Rounded.Hub,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         tr("已配置 ${providers.size} 个第三方服务商", "${providers.size} provider(s) configured"),
                         style = MaterialTheme.typography.titleSmall
@@ -148,7 +152,7 @@ internal fun ThirdPartyProvidersSection(
 
             if (showAddForm) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = DshnShape.M,
                     color = LocalDshnColors.current.subtleBg,
                     border = BorderStroke(1.dp, LocalDshnColors.current.cardBorder),
                     modifier = Modifier.fillMaxWidth()
@@ -181,7 +185,7 @@ internal fun ThirdPartyProvidersSection(
                             singleLine = true,
                             label = { Text(tr("服务商名称", "Provider name")) },
                             placeholder = { Text("OpenAI / Gemini / OpenRouter") },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("third_party_new_name_input")
@@ -193,31 +197,17 @@ internal fun ThirdPartyProvidersSection(
                             label = { Text(tr("OpenAI 格式 Base URL", "OpenAI Base URL")) },
                             placeholder = { Text("https://api.openai.com/v1") },
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("third_party_new_baseurl_input")
                         )
-                        OutlinedTextField(
+                        DshnSecretField(
                             value = newApiKey,
                             onValueChange = { newApiKey = it },
-                            singleLine = true,
-                            label = { Text(tr("第三方 API Key（独立加密保存）", "Third-party API key (encrypted separately)")) },
-                            placeholder = { Text("sk-...") },
-                            visualTransformation = if (showNewKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showNewKey = !showNewKey }) {
-                                    Icon(
-                                        if (showNewKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = null
-                                    )
-                                }
-                            },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("third_party_new_apikey_input")
+                            label = tr("第三方 API Key（独立加密保存）", "Third-party API key (encrypted separately)"),
+                            placeholder = "sk-...",
+                            modifier = Modifier.testTag("third_party_new_apikey_input")
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -342,7 +332,7 @@ private fun ThirdPartyProviderCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = DshnShape.L,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = Modifier.fillMaxWidth()
@@ -380,7 +370,7 @@ private fun ThirdPartyProviderCard(
                         color = if (hasKey) semantic.success else semantic.warning
                     )
                 }
-                Switch(
+                DshnSwitch(
                     checked = provider.enabled,
                     onCheckedChange = onSetEnabled
                 )
@@ -441,7 +431,7 @@ private fun ThirdPartyProviderCard(
                         onValueChange = { nameDraft = it },
                         singleLine = true,
                         label = { Text(tr("服务商名称", "Provider name")) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = DshnShape.M,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -450,33 +440,16 @@ private fun ThirdPartyProviderCard(
                         singleLine = true,
                         label = { Text(tr("OpenAI Base URL", "OpenAI Base URL")) },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = DshnShape.M,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(
+                DshnSecretField(
                     value = keyDraft,
                     onValueChange = { keyDraft = it },
-                    singleLine = true,
-                    label = {
-                        Text(
-                            if (hasKey) tr("更换第三方 API Key（留空保持不变）", "Replace API key (leave blank to keep)")
-                            else tr("输入第三方 API Key", "Enter third-party API key")
-                        )
-                    },
-                    placeholder = { Text("sk-...") },
-                    visualTransformation = if (showKeyDraft) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showKeyDraft = !showKeyDraft }) {
-                            Icon(
-                                if (showKeyDraft) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = null
-                            )
-                        }
-                    },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    label = if (hasKey) tr("更换第三方 API Key（留空保持不变）", "Replace API key (leave blank to keep)")
+                    else tr("输入第三方 API Key", "Enter third-party API key"),
+                    placeholder = "sk-..."
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -543,7 +516,7 @@ private fun ThirdPartyProviderCard(
                     onValueChange = { modelSearch = it },
                     singleLine = true,
                     label = { Text(tr("搜索已拉取的模型", "Filter fetched models")) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = DshnShape.M,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -597,41 +570,6 @@ private fun ThirdPartyProviderCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(
-                                    onClick = { editingModel = model },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Tune,
-                                        contentDescription = tr("配置上下文与工具", "Configure context & tools"),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (canConnect) {
-                                    IconButton(
-                                        onClick = { onTestModel(model.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.PlayArrow,
-                                            contentDescription = tr("测试此模型", "Test model"),
-                                            modifier = Modifier.size(16.dp),
-                                            tint = semantic.success
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onRemoveModel(model.id) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = tr("移除模型", "Remove model"),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
                             val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(model)
                             val maxOut = ModelCapabilityCatalog.effectiveMaxTokens(model)
@@ -639,16 +577,59 @@ private fun ThirdPartyProviderCard(
                                 add("${ctxWin / 1000}K / ${maxOut / 1000}K")
                                 if (model.supportsTools) add(tr("工具", "Tools"))
                                 if (model.supportsImage) add(tr("识图", "Vision"))
+                                if (model.supportsAudio) add(tr("语音", "Audio"))
                                 if (model.supportsReasoning) add(tr("思考", "Reason"))
                             }.joinToString(" · ")
-                            Text(
-                                meta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 48.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { editingModel = model },
+                                    modifier = Modifier.size(DshnSpace.TouchTarget)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Tune,
+                                        contentDescription = tr("配置上下文与工具", "Configure context & tools"),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (canConnect) {
+                                    IconButton(
+                                        onClick = { onTestModel(model.id) },
+                                        modifier = Modifier.size(DshnSpace.TouchTarget)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = tr("测试此模型", "Test model"),
+                                            modifier = Modifier.size(20.dp),
+                                            tint = semantic.success
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemoveModel(model.id) },
+                                    modifier = Modifier.size(DshnSpace.TouchTarget)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = tr("移除模型", "Remove model"),
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -665,7 +646,7 @@ private fun ThirdPartyProviderCard(
                     label = { Text(tr("手动添加模型 ID", "Add model ID manually")) },
                     placeholder = { Text("gpt-4o / gemini-2.5-pro") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = DshnShape.M,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -673,10 +654,10 @@ private fun ThirdPartyProviderCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    FilterChip(
+                    DshnFilterChip(
                         selected = manualSupportsImage,
                         onClick = { manualSupportsImage = !manualSupportsImage },
-                        label = { Text("Vision", style = MaterialTheme.typography.labelSmall) }
+                        label = "Vision"
                     )
                     FilledTonalButton(
                         enabled = manualModelDraft.isNotBlank(),

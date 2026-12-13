@@ -1,8 +1,8 @@
 # DSHN 项目文档
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
-> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.2.2-rc.5`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-11（`feat/rust-perf-engine` / **`v0.4.0-rc.5`** 落地 Android 11–14 容器 `exit=159 (SIGSYS / clone3)` 修复：`bxroot` `libbxroot-runtime.so` 新增 `BXROOT_PATCH_CLONE3=1` 将内联 `clone3(435)` 中和为 `MOV_X0_ENOSYS` 并拦截 `syscall(435)`，DSHN `ContainerLauncher` 在 `SDK < 35` 自动启用并注入 `UV_USE_IO_URING=0`，`RuntimeSupervisor` / `EnvManager` 补齐 `exit=159` 诊断与防重启循环；叠加 `v0.4.0-rc.4` 无线 ADB `CMD_STLS` + Conscrypt mTLS 修复与 `v0.4.0-rc.3` 内置 `pnpm 10.34.9` / `tok/s` / Stitch 二级页重构；与 `preview/dsh-0.2.3-alpha.3` 双渠道独立签名共存）。
+> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.3.0-rc.1`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-13（`feat/rust-perf-engine` / **`v0.4.0-rc.6`** 升级内置 **`@deepseek-ai/dsh@0.3.0-rc.1`**，同步合入 Alpha 线 DNS 架构根治、云端/系统语音输入与朗读、重开对话历史图片、Git 插件导入与全量 60/120Hz 新 UI 动效库，并新增 DSH `0.3.0-rc.1` Plan Mode 一键切换、`DshnTaskRail` 实时任务清单与 `/goal` 目标横幅及 `pi-ai 1.9.0` 兼容对齐；完整保留 RC 线 Android 11–14 `clone3` SIGSYS 修复、`libbxroot-runtime.so`、无线 ADB STLS/mTLS 修复与 `tok/s` 测速）。
 
 ---
 

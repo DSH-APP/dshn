@@ -1,6 +1,8 @@
 package dev.dshn.core.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,19 +44,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.dshn.app.data.AcpApprovalPolicy
 import dev.dshn.app.data.PermissionTier
+import dev.dshn.core.ui.components.DshnSecretField
+import dev.dshn.core.ui.components.DshnSelfCheckItem
+import dev.dshn.core.ui.components.DshnSelfCheckRow
+import dev.dshn.core.ui.components.DshnSetupProgress
+import dev.dshn.core.ui.components.SelfCheckStatus
+import dev.dshn.core.ui.motion.DshnHaptics
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
+import java.util.Locale
 
 data class EnvCheckUi(
     val title: String,
@@ -71,64 +81,44 @@ fun buildEnvironmentChecks(
     dshVersion: String,
     dshAtTarget: Boolean,
     targetDshVersion: String,
-    assetBundleHash: String,
-    bundledPnpmReady: Boolean? = null,
-    bundledPnpmVersion: String = "10.34.9"
+    assetBundleHash: String
 ): List<EnvCheckUi> {
     val nodeOk = nodeVersion.isNotBlank() && nodeCompatible
     val dshInstalled = dshVersion.isNotBlank()
-    return buildList {
-        add(
-            EnvCheckUi(
-                tr("Ubuntu 24.04 根文件系统", "Ubuntu 24.04 rootfs"),
-                if (rootfsReady) tr("已就绪", "Ready") else tr("未找到", "Not found"),
-                rootfsReady
-            )
-        )
-        add(
-            EnvCheckUi(
-                "Node.js",
-                when {
-                    nodeVersion.isBlank() -> tr("未检测到", "Not detected")
-                    nodeOk -> nodeVersion
-                    else -> tr("$nodeVersion（需要 ≥ 24.9）", "$nodeVersion (needs ≥ 24.9)")
-                },
-                nodeOk
-            )
-        )
-        add(
-            EnvCheckUi(
-                "DeepSeek Harness",
-                when {
-                    !dshInstalled -> tr("未安装", "Not installed")
-                    dshAtTarget -> dshVersion
-                    else -> tr(
-                        "$dshVersion（建议更新到 $targetDshVersion）",
-                        "$dshVersion (update to $targetDshVersion recommended)"
-                    )
-                },
-                dshInstalled,
-                warn = dshInstalled && !dshAtTarget
-            )
-        )
-        if (bundledPnpmReady != null) {
-            add(
-                EnvCheckUi(
-                    tr("内置 pnpm", "Bundled pnpm"),
-                    if (bundledPnpmReady) bundledPnpmVersion else tr("将在插件安装时离线释放", "Auto-stages offline on plugin install"),
-                    ok = bundledPnpmReady,
-                    warn = !bundledPnpmReady && rootfsReady
+    return listOf(
+        EnvCheckUi(
+            tr("Ubuntu 运行环境", "Ubuntu environment"),
+            if (rootfsReady) tr("已就绪", "Ready") else tr("未找到", "Not found"),
+            rootfsReady
+        ),
+        EnvCheckUi(
+            "Node.js",
+            when {
+                nodeVersion.isBlank() -> tr("未检测到", "Not detected")
+                nodeOk -> nodeVersion
+                else -> tr("$nodeVersion（需要 ≥ 24.9）", "$nodeVersion (needs ≥ 24.9)")
+            },
+            nodeOk
+        ),
+        EnvCheckUi(
+            "DeepSeek Harness",
+            when {
+                !dshInstalled -> tr("未安装", "Not installed")
+                dshAtTarget -> dshVersion
+                else -> tr(
+                    "$dshVersion（建议更新到 $targetDshVersion）",
+                    "$dshVersion (update to $targetDshVersion recommended)"
                 )
-            )
-        }
-        add(
-            EnvCheckUi(
-                tr("桥接组件与校验", "Bridge & SHA-256"),
-                if (assetBundleHash.isNotBlank()) tr("已同步", "Synced") else tr("等待运行环境", "Waiting for runtime"),
-                assetBundleHash.isNotBlank()
-            )
+            },
+            dshInstalled,
+            warn = dshInstalled && !dshAtTarget
+        ),
+        EnvCheckUi(
+            tr("桥接组件", "Bridge components"),
+            if (assetBundleHash.isNotBlank()) tr("已同步", "Synced") else tr("等待运行环境", "Waiting for runtime"),
+            assetBundleHash.isNotBlank()
         )
-    }
+    )
 }
 
 @Composable
@@ -143,159 +133,52 @@ fun BundledEnvProgressCard(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalDshnColors.current
-    val pct = (fraction * 100f).toInt().coerceIn(0, 100)
     val doneMb = bytesDone / (1024f * 1024f)
     val totalMb = totalBytes / (1024f * 1024f)
     val stageText = tr(stageLabelZh, stageLabelEn).ifBlank {
         tr("正在解压内置运行环境…", "Unpacking bundled runtime…")
     }
+    val detailLine = buildString {
+        if (stageCount > 0) append("$stageIndex/$stageCount · ")
+        append(stageText)
+        if (totalBytes > 1024L * 1024L) {
+            append(" · ")
+            append(String.format(Locale.US, "%.0f / %.0f MB", doneMb, totalMb))
+        }
+    }
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = DshnShape.L,
+        color = semantic.heroBg,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                    StatusPill(
-                        text = tr("正在初始化内置环境", "Initializing runtime"),
-                        tone = PillTone.INFO,
-                        showDot = true
-                    )
-                    Text(
-                        buildString {
-                            if (stageCount > 0) append("$stageIndex/$stageCount · ")
-                            append(stageText)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    "$pct%",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 12.dp)
-                )
-            }
-            if (totalBytes > 0L) {
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp),
-                    trackColor = semantic.subtleBg,
-                    strokeCap = StrokeCap.Round
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp),
-                    trackColor = semantic.subtleBg,
-                    strokeCap = StrokeCap.Round
-                )
-            }
-            if (totalBytes > 1024L * 1024L) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        tr("离线解压中，不消耗移动流量", "Offline extraction · zero data usage"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        String.format("%.0f / %.0f MB", doneMb, totalMb),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
+        DshnSetupProgress(
+            title = tr("正在初始化内置环境", "Initializing bundled runtime"),
+            fraction = fraction,
+            detail = detailLine,
+            indeterminate = totalBytes <= 0L,
+            modifier = Modifier.padding(DshnSpace.X4)
+        )
     }
 }
 
 @Composable
 fun CheckRow(c: EnvCheckUi, checking: Boolean, multilineDetail: Boolean = false) {
-    val semantic = LocalDshnColors.current
-    val stackDetail = multilineDetail || c.detail.length > 26 || c.detail.contains('\n')
-    val badgeBg = when {
-        checking -> MaterialTheme.colorScheme.primaryContainer
-        c.ok && c.warn -> semantic.warningContainer
-        c.ok -> semantic.successContainer
-        else -> MaterialTheme.colorScheme.errorContainer
+    val status = when {
+        checking -> SelfCheckStatus.Running
+        c.ok && c.warn -> SelfCheckStatus.Warn
+        c.ok -> SelfCheckStatus.Passed
+        else -> SelfCheckStatus.Failed
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = if (stackDetail) Alignment.Top else Alignment.CenterVertically
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = badgeBg,
-            modifier = Modifier
-                .padding(top = if (stackDetail) 1.dp else 0.dp)
-                .size(32.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                when {
-                    checking -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    c.ok && c.warn -> Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = semantic.warning, modifier = Modifier.size(18.dp))
-                    c.ok -> Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = semantic.success, modifier = Modifier.size(18.dp))
-                    else -> Icon(Icons.Rounded.Cancel, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        if (stackDetail) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(c.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                if (c.detail.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
-                            c.detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else {
-            Text(
-                c.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = semantic.subtleBg,
-                modifier = Modifier.padding(start = 8.dp)
-            ) {
-                Text(
-                    c.detail,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-    }
+    DshnSelfCheckRow(
+        item = DshnSelfCheckItem(
+            id = c.title,
+            title = c.title,
+            detail = c.detail,
+            status = status
+        ),
+        multilineDetail = multilineDetail
+    )
 }
 
 /** Step-by-step instructions for pushing the Ubuntu rootfs with a computer (manual bootstrap path). */
@@ -337,33 +220,17 @@ private fun GuideStep(n: Int, text: String) {
 
 @Composable
 fun ApiKeyField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    var reveal by remember { mutableStateOf(false) }
     val trimmed = value.trim()
     val looksOdd = trimmed.isNotEmpty() && !trimmed.startsWith("sk-")
-    OutlinedTextField(
+    DshnSecretField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text("API Key") },
-        placeholder = { Text("sk-…") },
-        singleLine = true,
-        visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-        trailingIcon = {
-            IconButton(onClick = { reveal = !reveal }) {
-                Icon(
-                    if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (reveal) tr("隐藏", "Hide") else tr("显示", "Show")
-                )
-            }
-        },
+        label = "API Key",
+        placeholder = "sk-…",
         supportingText = if (looksOdd) {
             { Text(tr("DeepSeek 的 Key 通常以 sk- 开头，请确认是否粘贴正确", "DeepSeek keys usually start with sk-")) }
         } else null,
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("api_key_input")
+        modifier = modifier.testTag("api_key_input")
     )
 }
 
@@ -394,35 +261,56 @@ private fun tierDescription(tier: PermissionTier): String = when (tier) {
 @Composable
 fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val view = LocalView.current
     val order = listOf(PermissionTier.READ_ONLY, PermissionTier.WORKSPACE_WRITE, PermissionTier.DANGER_FULL_ACCESS)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (tier in order) {
             val isSel = selected == tier
             val danger = tier == PermissionTier.DANGER_FULL_ACCESS
             val accent = if (danger) semantic.warning else MaterialTheme.colorScheme.primary
+            val interactionSource = remember { MutableInteractionSource() }
+            val bg by animateColorAsState(
+                targetValue = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "tierBg_${tier.name}"
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSel) accent else semantic.cardBorder,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "tierBorder_${tier.name}"
+            )
             Surface(
-                onClick = { onSelect(tier) },
-                shape = RoundedCornerShape(20.dp),
-                color = if (isSel) (if (danger) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
+                onClick = {
+                    DshnHaptics.tick(view)
+                    onSelect(tier)
+                },
+                interactionSource = interactionSource,
+                shape = DshnShape.L,
+                color = bg,
+                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
                     .testTag("permission_tier_${tier.name.lowercase()}")
             ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-                    DshnIconWell(
-                        icon = when (tier) {
-                            PermissionTier.READ_ONLY -> Icons.Rounded.Visibility
-                            PermissionTier.WORKSPACE_WRITE -> Icons.Rounded.Folder
-                            PermissionTier.DANGER_FULL_ACCESS -> Icons.Rounded.Terminal
-                        },
-                        tint = accent,
-                        modifier = Modifier.padding(top = 1.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    RadioButton(selected = isSel, onClick = null, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(tierLabel(tier), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                when (tier) {
+                                    PermissionTier.READ_ONLY -> Icons.Rounded.Visibility
+                                    PermissionTier.WORKSPACE_WRITE -> Icons.Rounded.Folder
+                                    PermissionTier.DANGER_FULL_ACCESS -> Icons.Rounded.Terminal
+                                },
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(tierLabel(tier), style = MaterialTheme.typography.titleMedium)
                             if (tier == PermissionTier.WORKSPACE_WRITE) {
                                 Spacer(Modifier.width(8.dp))
                                 StatusPill(tr("默认", "Default"), PillTone.INFO)
@@ -435,8 +323,6 @@ fun PermissionTierCards(selected: PermissionTier, onSelect: (PermissionTier) -> 
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    RadioButton(selected = isSel, onClick = null)
                 }
             }
         }
@@ -470,6 +356,8 @@ private fun acpApprovalPolicyDescription(policy: AcpApprovalPolicy): String = wh
 @Composable
 fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPolicy) -> Unit) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
+    val view = LocalView.current
     val order = listOf(
         AcpApprovalPolicy.REMEMBER_IN_SESSION,
         AcpApprovalPolicy.AUTO_APPROVE_ALL,
@@ -480,29 +368,48 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
             val isSel = selected == policy
             val isAuto = policy == AcpApprovalPolicy.AUTO_APPROVE_ALL
             val accent = if (isAuto) semantic.warning else MaterialTheme.colorScheme.primary
+            val interactionSource = remember { MutableInteractionSource() }
+            val bg by animateColorAsState(
+                targetValue = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "policyBg_${policy.name}"
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSel) accent else semantic.cardBorder,
+                animationSpec = timing.tween(DshnMotion.Short),
+                label = "policyBorder_${policy.name}"
+            )
             Surface(
-                onClick = { onSelect(policy) },
-                shape = RoundedCornerShape(20.dp),
-                color = if (isSel) (if (isAuto) semantic.warningContainer else semantic.heroBg) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) accent else semantic.cardBorder),
+                onClick = {
+                    DshnHaptics.tick(view)
+                    onSelect(policy)
+                },
+                interactionSource = interactionSource,
+                shape = DshnShape.L,
+                color = bg,
+                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, border),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
                     .testTag("acp_approval_policy_${policy.name.lowercase()}")
             ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-                    DshnIconWell(
-                        icon = when (policy) {
-                            AcpApprovalPolicy.REMEMBER_IN_SESSION -> Icons.Rounded.GppGood
-                            AcpApprovalPolicy.AUTO_APPROVE_ALL -> Icons.Rounded.FlashOn
-                            AcpApprovalPolicy.ASK_EVERY_TIME -> Icons.Rounded.Shield
-                        },
-                        tint = accent,
-                        modifier = Modifier.padding(top = 1.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    RadioButton(selected = isSel, onClick = null, modifier = Modifier.padding(top = 2.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(acpApprovalPolicyLabel(policy), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                when (policy) {
+                                    AcpApprovalPolicy.REMEMBER_IN_SESSION -> Icons.Rounded.GppGood
+                                    AcpApprovalPolicy.AUTO_APPROVE_ALL -> Icons.Rounded.FlashOn
+                                    AcpApprovalPolicy.ASK_EVERY_TIME -> Icons.Rounded.Shield
+                                },
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(acpApprovalPolicyLabel(policy), style = MaterialTheme.typography.titleMedium)
                             if (policy == AcpApprovalPolicy.REMEMBER_IN_SESSION) {
                                 Spacer(Modifier.width(8.dp))
                                 StatusPill(tr("推荐", "Recommended"), PillTone.INFO)
@@ -515,8 +422,6 @@ fun AcpApprovalPolicyCards(selected: AcpApprovalPolicy, onSelect: (AcpApprovalPo
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    RadioButton(selected = isSel, onClick = null)
                 }
             }
         }

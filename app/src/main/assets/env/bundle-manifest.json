@@ -1,65 +1,65 @@
 {
-    "schemaVersion":  1,
-    "bundleVersion":  "0.3.2-u24.04.5-n24.22.3-dsh0.2.2-rc.5-pnpm10.34.9-acp-glibc",
-    "ubuntuVersion":  "24.04.5",
-    "nodeVersion":  "v24.22.3",
-    "dshVersion":  "0.2.2-rc.5",
-    "minFreeSpaceMb":  620,
-    "caCertAssetPath":  "env/ca-certificates.crt",
-    "archives":  [
-                     {
-                         "id":  "ubuntu",
-                         "labelZh":  "Ubuntu 24.04.5 基础系统",
-                         "labelEn":  "Ubuntu 24.04.5 base rootfs",
-                         "assetPath":  "env/ubuntu-base-24.04.5-base-arm64.tgz.bin",
-                         "targetSubdir":  "",
-                         "stripComponents":  0,
-                         "sizeBytes":  29936675,
-                         "sha256":  "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
-                     },
-                     {
-                         "id":  "node",
-                         "labelZh":  "Node.js v24.22.3 (arm64)",
-                         "labelEn":  "Node.js v24.22.3 (arm64)",
-                         "assetPath":  "env/node-v24.22.3-linux-arm64.tgz.bin",
-                         "targetSubdir":  "opt/node24",
-                         "stripComponents":  1,
-                         "sizeBytes":  58051304,
-                         "sha256":  "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8"
-                     },
-                     {
-                         "id":  "dsh",
-                         "labelZh":  "DeepSeek Harness 0.2.2-rc.5 (ACP 精简版)",
-                         "labelEn":  "DeepSeek Harness 0.2.2-rc.5 (ACP slim)",
-                         "assetPath":  "env/dsh-0.2.2-rc.5-linux-arm64.tgz.bin",
-                         "targetSubdir":  "opt/node24/lib/node_modules/@deepseek-ai/dsh",
-                         "stripComponents":  0,
-                         "sizeBytes":  32233018,
-                         "sha256":  "54c9cb4a8603e1b3d67fd09c0003f5a2b220b56633780a12c6902eb1ae891a40"
-                     },
-                     {
-                         "id":  "pnpm",
-                         "labelZh":  "pnpm 10.34.9（插件安装工具）",
-                         "labelEn":  "pnpm 10.34.9 (plugin package manager)",
-                         "assetPath":  "env/pnpm-10.34.9.tgz.bin",
-                         "targetSubdir":  "opt/node24/lib/node_modules/pnpm",
-                         "stripComponents":  1,
-                         "sizeBytes":  4895615,
-                         "sha256":  "7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f"
-                     }
-                 ],
-    "symlinks":  [
-                     {
-                         "linkPath":  "opt/node24/bin/dsh",
-                         "target":  "../lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
-                     },
-                     {
-                         "linkPath":  "opt/node24/bin/pnpm",
-                         "target":  "../lib/node_modules/pnpm/bin/pnpm.cjs"
-                     },
-                     {
-                         "linkPath":  "opt/node24/bin/pnpx",
-                         "target":  "../lib/node_modules/pnpm/bin/pnpx.cjs"
-                     }
-                 ]
+  "schemaVersion": 1,
+  "bundleVersion": "0.4.0-u24.04.5-n24.22.3-dsh0.3.0-rc.1-pnpm10.34.9-acp-glibc",
+  "ubuntuVersion": "24.04.5",
+  "nodeVersion": "v24.22.3",
+  "dshVersion": "0.3.0-rc.1",
+  "minFreeSpaceMb": 640,
+  "caCertAssetPath": "env/ca-certificates.crt",
+  "archives": [
+    {
+      "id": "ubuntu",
+      "labelZh": "Ubuntu 24.04.5 基础系统",
+      "labelEn": "Ubuntu 24.04.5 base rootfs",
+      "assetPath": "env/ubuntu-base-24.04.5-base-arm64.tgz.bin",
+      "targetSubdir": "",
+      "stripComponents": 0,
+      "sizeBytes": 29936675,
+      "sha256": "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
+    },
+    {
+      "id": "node",
+      "labelZh": "Node.js v24.22.3 (arm64)",
+      "labelEn": "Node.js v24.22.3 (arm64)",
+      "assetPath": "env/node-v24.22.3-linux-arm64.tgz.bin",
+      "targetSubdir": "opt/node24",
+      "stripComponents": 1,
+      "sizeBytes": 58051304,
+      "sha256": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8"
+    },
+    {
+      "id": "dsh",
+      "labelZh": "DeepSeek Harness 0.3.0-rc.1 (ACP 精简版)",
+      "labelEn": "DeepSeek Harness 0.3.0-rc.1 (ACP slim)",
+      "assetPath": "env/dsh-0.3.0-rc.1-linux-arm64.tgz.bin",
+      "targetSubdir": "opt/node24/lib/node_modules/@deepseek-ai/dsh",
+      "stripComponents": 0,
+      "sizeBytes": 35584164,
+      "sha256": "450b34ad5fd2dd26b6262c2815a0e88bd1d0be159eb951edc8a857288dd7b55c"
+    },
+    {
+      "id": "pnpm",
+      "labelZh": "pnpm 10.34.9（插件安装工具）",
+      "labelEn": "pnpm 10.34.9 (plugin package manager)",
+      "assetPath": "env/pnpm-10.34.9.tgz.bin",
+      "targetSubdir": "opt/node24/lib/node_modules/pnpm",
+      "stripComponents": 1,
+      "sizeBytes": 4895615,
+      "sha256": "7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f"
+    }
+  ],
+  "symlinks": [
+    {
+      "linkPath": "opt/node24/bin/dsh",
+      "target": "../lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+    },
+    {
+      "linkPath": "opt/node24/bin/pnpm",
+      "target": "../lib/node_modules/pnpm/bin/pnpm.cjs"
+    },
+    {
+      "linkPath": "opt/node24/bin/pnpx",
+      "target": "../lib/node_modules/pnpm/bin/pnpx.cjs"
+    }
+  ]
 }

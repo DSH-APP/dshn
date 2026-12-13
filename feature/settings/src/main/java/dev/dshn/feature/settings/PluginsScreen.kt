@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,23 +24,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,25 +55,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.GitPluginImporter
 import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginBundleInfo
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.ConfirmDialog
-import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.DshnSectionCard
-import dev.dshn.core.ui.DshnSegmentedControl
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
-import dev.dshn.core.ui.SegmentedOption
 import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.tr
 import java.util.Locale
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnSpace
+import dev.dshn.core.ui.components.DshnSessionSkeletonList
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 
 internal data class ParsedPluginSpecPreview(
     val packageName: String,
@@ -129,12 +134,11 @@ internal object PluginInstallPreview {
     }
 }
 
-private enum class PluginFilterTab { ALL, INSTALLED, OPTIONAL, CORE }
-
 private sealed interface PendingPluginInstall {
     data class Spec(val rawSpec: String, val preview: ParsedPluginSpecPreview) : PendingPluginInstall
     data class OnDemandBundle(val bundle: PluginBundleInfo) : PendingPluginInstall
     data class LocalArchive(val uri: Uri, val displayName: String, val sizeBytes: Long?) : PendingPluginInstall
+    data class GitRepo(val url: String, val ref: String, val subdir: String, val token: String, val displayLabel: String) : PendingPluginInstall
 }
 
 @Composable
@@ -142,7 +146,6 @@ fun PluginsScreen(
     vm: SettingsViewModel,
     onBack: () -> Unit
 ) {
-    val semantic = LocalDshnColors.current
     val runtime by vm.runtimeStatus.collectAsStateWithLifecycle()
     val snapshot by vm.pluginsSnapshot.collectAsStateWithLifecycle()
     val loading by vm.pluginsLoading.collectAsStateWithLifecycle()
@@ -153,7 +156,7 @@ fun PluginsScreen(
 
     val context = LocalContext.current
     var installSpec by rememberSaveable { mutableStateOf("") }
-    var activeFilter by rememberSaveable { mutableStateOf(PluginFilterTab.ALL) }
+    var showGitImportDialog by rememberSaveable { mutableStateOf(false) }
     var pendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
     var pendingRemove by remember { mutableStateOf<PluginBundleInfo?>(null) }
     var confirmClearStaging by remember { mutableStateOf(false) }
@@ -198,13 +201,10 @@ fun PluginsScreen(
         bundles.filter { it.isProtected || (it.isShippedBuiltIn && !it.optional) }
             .sortedBy { it.name.lowercase() }
     }
-    val enabledCount = remember(bundles) { bundles.count { it.enabled } }
 
     SecondaryScaffold(
         title = tr("插件管理", "Plugins"),
-        subtitle = snapshot?.let {
-            tr("已启用 $enabledCount / 共 ${bundles.size} 个 · profile: ${it.profile}", "$enabledCount / ${bundles.size} enabled · profile: ${it.profile}")
-        },
+        subtitle = snapshot?.let { "profile: ${it.profile} · ${bundles.count { b -> b.enabled }} " + tr("已启用", "enabled") },
         onBack = onBack,
         actions = {
             IconButton(
@@ -224,7 +224,7 @@ fun PluginsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(inner),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.Top
         ) {
             // Runtime not ready banner
@@ -241,7 +241,7 @@ fun PluginsScreen(
                         progress = runtime.state == RuntimeLifecycleState.STARTING,
                         onAction = { vm.startRuntimeAndAttach() }
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
@@ -258,76 +258,26 @@ fun PluginsScreen(
                         actionLabel = tr("立即重启", "Restart now"),
                         onAction = { vm.restartRuntime() }
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
-            // Compact bundled pnpm status banner card (Stitch plugins.html)
-            if (runtimeUsable && snapshot != null && snapshot?.available == true) {
-                if (snapshot?.pnpmAvailable == true) {
-                    item(key = "banner_pnpm_ready") {
-                        val ver = snapshot?.pnpmVersion?.takeIf { it.isNotBlank() } ?: "10.34.9"
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    StatusPill(
-                                        text = tr("内置 pnpm $ver 已就绪", "Bundled pnpm $ver ready"),
-                                        tone = PillTone.SUCCESS,
-                                        showDot = true
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = semantic.subtleBg
-                                    ) {
-                                        Text(
-                                            text = "profile: ${snapshot?.profile ?: "acp"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = tr(
-                                        "新安装包已离线集成 pnpm，支持 npm 包、GitHub 仓库及本地 .tgz / .tar.gz / .zip 离线包一键导入。",
-                                        "Bundled pnpm is ready offline — install npm packages, GitHub specs, or local .tgz / .tar.gz / .zip archives."
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(14.dp))
-                    }
-                } else {
-                    item(key = "banner_pnpm") {
-                        val installingPnpm = busyName == "__pnpm__"
-                        InfoBanner(
-                            title = tr("内置 pnpm 尚未就绪", "Bundled pnpm not initialized yet"),
-                            text = tr(
-                                "新安装包已离线自带 pnpm 10.34.9。下方「内置可选插件」可直接离线开关；安装外部/本地插件时会自动离线释放内置 pnpm，也可点下方按钮立即恢复。",
-                                "This release bundles pnpm 10.34.9 offline. Built-in optional bundles work offline right away; external/local installs automatically restore bundled pnpm, or tap below to prepare it now."
-                            ),
-                            tone = PillTone.INFO,
-                            progress = installingPnpm,
-                            actionLabel = if (installingPnpm) null else tr("释放内置 pnpm", "Restore bundled pnpm"),
-                            onAction = { vm.installPnpm() }
-                        )
-                        Spacer(Modifier.height(14.dp))
-                    }
+            // Missing pnpm banner (needed for installing third-party / on-demand plugins)
+            if (runtimeUsable && snapshot != null && snapshot?.available == true && snapshot?.pnpmAvailable == false) {
+                item(key = "banner_pnpm") {
+                    val installingPnpm = busyName == "__pnpm__" || busyName == "__install__"
+                    InfoBanner(
+                        title = tr("安装外部插件需要 pnpm", "pnpm required for external plugins"),
+                        text = tr(
+                            "下方「内置可选插件」可直接免下载开关。首次安装 npm / GitHub 第三方插件或官方按需插件时，会自动联网准备 pnpm（约需 1 分钟），无需手动操作；下方按钮仅用于手动预装/修复。",
+                            "Built-in optional bundles below can be toggled offline. The first npm/GitHub or on-demand install automatically prepares pnpm over the network (about 1 minute) - no manual step needed. The button below is only for manually pre-installing or repairing it."
+                        ),
+                        tone = PillTone.INFO,
+                        progress = installingPnpm,
+                        actionLabel = if (installingPnpm) null else tr("安装 pnpm（可选）", "Install pnpm (optional)"),
+                        onAction = { vm.installPnpm() }
+                    )
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
@@ -340,46 +290,44 @@ fun PluginsScreen(
                         actionLabel = if (runtimeUsable) tr("重试", "Retry") else null,
                         onAction = { vm.refreshPlugins() }
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
-            // Install & import plugin card (Stitch plugins.html: full-width input + 2-column CTA row + staging bar)
+            // Install third-party / npm / GitHub / local plugin card
             if (runtimeUsable) {
                 item(key = "card_install") {
                     val installing = busyName == "__install__"
                     DshnSectionCard(
-                        title = tr("安装与导入插件", "Install or import plugin"),
+                        title = tr("安装或导入插件", "Install or import plugin"),
                         subtitle = tr(
-                            "支持 npm 包名、GitHub 仓库、容器路径或手机本地 .tgz / .tar.gz / .zip 插件包",
-                            "Supports npm specs, GitHub repos, container paths, or local .tgz / .tar.gz / .zip bundles"
+                            "支持 npm 包名、GitHub 仓库、容器绝对路径，或从手机本地选择 .tgz / .tar.gz / .zip 插件包导入",
+                            "Supports npm packages, GitHub specs, container absolute paths, or local .tgz / .tar.gz / .zip archives"
                         ),
                         icon = Icons.Rounded.Extension
                     ) {
-                        OutlinedTextField(
-                            value = installSpec,
-                            onValueChange = { installSpec = it },
-                            singleLine = true,
-                            enabled = !installing && busyName == null,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                            placeholder = {
-                                Text(
-                                    "@scope/plugin / dsh-cost-meter",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("plugins_install_input")
-                        )
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            OutlinedTextField(
+                                value = installSpec,
+                                onValueChange = { installSpec = it },
+                                singleLine = true,
+                                enabled = !installing && busyName == null,
+                                placeholder = {
+                                    Text(
+                                        "dsh-cost-meter / /root/my-plugin.tgz",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                shape = DshnShape.M,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("plugins_install_input")
+                            )
                             Button(
                                 onClick = {
                                     val trimmed = installSpec.trim()
@@ -391,11 +339,9 @@ fun PluginsScreen(
                                     }
                                 },
                                 enabled = installSpec.isNotBlank() && busyName == null,
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("plugins_install_button")
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                shape = DshnShape.M,
+                                modifier = Modifier.testTag("plugins_install_button")
                             ) {
                                 if (installing) {
                                     CircularProgressIndicator(
@@ -403,162 +349,89 @@ fun PluginsScreen(
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(tr("安装中…", "Installing…"), maxLines = 1)
                                 } else {
                                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(tr("安装插件", "Install"), maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr("安装", "Install"))
                                 }
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    // Use "*/*" so OEM document pickers (e.g. OriginOS) never gray out .tgz / .tar.gz archives;
-                                    // LocalPluginImporter strictly validates gzip/zip magic bytes and package.json manifest.
-                                    localPluginPicker.launch(arrayOf("*/*"))
-                                },
-                                enabled = busyName == null,
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("plugins_import_local_button")
-                            ) {
-                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("导入本地包", "Import local"), maxLines = 1)
                             }
                         }
-
+                        OutlinedButton(
+                            onClick = { showGitImportDialog = true },
+                            enabled = busyName == null,
+                            shape = DshnShape.M,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("plugins_import_git_button")
+                        ) {
+                            Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tr("从 Git 仓库导入插件（GitHub / GitLab / Gitee）", "Import plugin from Git repo (GitHub / GitLab / Gitee)"))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                // Use "*/*" so OEM document pickers (e.g. OriginOS) never gray out .tgz / .tar.gz archives;
+                                // LocalPluginImporter strictly validates gzip/zip magic bytes and package.json manifest.
+                                localPluginPicker.launch(arrayOf("*/*"))
+                            },
+                            enabled = busyName == null,
+                            shape = DshnShape.M,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("plugins_import_local_button")
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(tr("从本地导入插件包（.tgz / .tar.gz / .zip）", "Import local plugin package (.tgz / .tar.gz / .zip)"))
+                        }
                         if (localStagingBytes > 0L) {
                             val mb = String.format(Locale.US, "%.1f", localStagingBytes / (1024.0 * 1024.0))
-                            HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.7f))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            TextButton(
+                                onClick = { confirmClearStaging = true },
+                                enabled = busyName == null,
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .testTag("plugins_clear_staging_button")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Inventory2,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = tr("本地暂存区：$mb MB", "Local staging: $mb MB"),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { confirmClearStaging = true },
-                                    enabled = busyName == null,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("plugins_clear_staging_button")
-                                ) {
-                                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(tr("清理", "Clear"))
-                                }
+                                Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(tr("清理本地插件暂存（$mb MB）", "Clear local plugin staging ($mb MB)"))
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                }
-            }
-
-            // Segmented category filter bar (Stitch plugins.html)
-            if (bundles.isNotEmpty()) {
-                item(key = "filter_bar") {
-                    DshnSegmentedControl(
-                        options = listOf(
-                            SegmentedOption(PluginFilterTab.ALL, tr("全部", "All")),
-                            SegmentedOption(PluginFilterTab.INSTALLED, tr("已装(${installedExternal.size})", "Installed")),
-                            SegmentedOption(PluginFilterTab.OPTIONAL, tr("可选(${shippedOptional.size + officialOnDemand.size})", "Optional")),
-                            SegmentedOption(PluginFilterTab.CORE, tr("核心(${coreBuiltIn.size})", "Core"))
-                        ),
-                        selected = activeFilter,
-                        onSelect = { activeFilter = it }
-                    )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(22.dp))
                 }
             }
 
             // Initial loading state
             if (runtimeUsable && loading && snapshot == null) {
-                item(key = "loading_spinner") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                    }
+                item(key = "loading_plugins") {
+                    DshnSessionSkeletonList(
+                        count = 4,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
                 }
             }
 
-            // 1. User-installed external bundles
-            if (activeFilter == PluginFilterTab.ALL || activeFilter == PluginFilterTab.INSTALLED) {
-                if (installedExternal.isNotEmpty()) {
-                    pluginBundleSection(
-                        sectionKey = "external",
-                        titleZh = "已安装的外部插件 (${installedExternal.size})",
-                        titleEn = "Installed plugins (${installedExternal.size})",
-                        bundles = installedExternal,
-                        busyPredicate = { busyName == it.name },
-                        anyBusy = busyName != null,
-                        onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
-                        onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
-                        onRequestRemove = { bundle -> pendingRemove = bundle }
-                    )
-                } else if (activeFilter == PluginFilterTab.INSTALLED) {
-                    item(key = "empty_installed") {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                DshnIconWell(
-                                    icon = Icons.Rounded.Extension,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    size = 44.dp,
-                                    cornerRadius = 14.dp,
-                                    iconSize = 22.dp
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    tr("尚未安装外部插件", "No external plugins installed"),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    tr("可在上方输入 npm 包名安装，或点击「导入本地包」安装 .tgz / .zip 离线包。", "Install an npm spec above or tap \"Import local\" for a .tgz / .zip archive."),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
+            // 1. User-installed external bundles (row-level LazyColumn virtualization)
+            if (installedExternal.isNotEmpty()) {
+                pluginBundleSection(
+                    sectionKey = "external",
+                    titleZh = "已安装的外部插件 (${installedExternal.size})",
+                    titleEn = "Installed plugins (${installedExternal.size})",
+                    bundles = installedExternal,
+                    busyPredicate = { busyName == it.name },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
+                    onRequestRemove = { bundle -> pendingRemove = bundle }
+                )
             }
 
             // 2. Shipped official optional bundles (instant toggle, zero download)
-            if ((activeFilter == PluginFilterTab.ALL || activeFilter == PluginFilterTab.OPTIONAL) && shippedOptional.isNotEmpty()) {
+            if (shippedOptional.isNotEmpty()) {
                 pluginBundleSection(
-                    sectionKey = "shipped",
+                    sectionKey = "shipped_optional",
                     titleZh = "内置可选插件 (${shippedOptional.size})",
                     titleEn = "Built-in optional bundles (${shippedOptional.size})",
                     footerZh = "以上插件已随 DSH 内置，直接开关并重启运行环境即可生效，无需联网下载。",
@@ -573,9 +446,9 @@ fun PluginsScreen(
             }
 
             // 3. Official on-demand bundles
-            if ((activeFilter == PluginFilterTab.ALL || activeFilter == PluginFilterTab.OPTIONAL) && officialOnDemand.isNotEmpty()) {
+            if (officialOnDemand.isNotEmpty()) {
                 pluginBundleSection(
-                    sectionKey = "ondemand",
+                    sectionKey = "on_demand",
                     titleZh = "官方按需插件 (${officialOnDemand.size})",
                     titleEn = "Official on-demand bundles (${officialOnDemand.size})",
                     bundles = officialOnDemand,
@@ -588,7 +461,7 @@ fun PluginsScreen(
             }
 
             // 4. Core protected bundles
-            if ((activeFilter == PluginFilterTab.ALL || activeFilter == PluginFilterTab.CORE) && coreBuiltIn.isNotEmpty()) {
+            if (coreBuiltIn.isNotEmpty()) {
                 pluginBundleSection(
                     sectionKey = "core",
                     titleZh = "核心内置组件 (${coreBuiltIn.size})",
@@ -615,8 +488,8 @@ fun PluginsScreen(
             )
             is PendingPluginInstall.OnDemandBundle -> Triple(
                 if (req.bundle.displayName != req.bundle.name) "${req.bundle.displayName} (${req.bundle.name})" else req.bundle.name,
-                "DSH 官方按需包（经内置 pnpm 下载）",
-                "Official DSH on-demand bundle (via bundled pnpm)"
+                "DSH 官方按需包（经 pnpm 下载）",
+                "Official DSH on-demand bundle (via pnpm)"
             )
             is PendingPluginInstall.LocalArchive -> {
                 val sizeSuffix = req.sizeBytes?.let { bytes ->
@@ -630,6 +503,11 @@ fun PluginsScreen(
                     "Local device archive$sizeSuffix"
                 )
             }
+            is PendingPluginInstall.GitRepo -> Triple(
+                req.displayLabel,
+                "Git 仓库拉取：${req.url}${if (req.ref.isNotBlank()) " #${req.ref}" else ""}${if (req.subdir.isNotBlank()) " (子目录: ${req.subdir})" else ""}",
+                "Git repository: ${req.url}${if (req.ref.isNotBlank()) " #${req.ref}" else ""}${if (req.subdir.isNotBlank()) " (subdir: ${req.subdir})" else ""}"
+            )
         }
         ConfirmDialog(
             title = tr("确认安装插件？", "Confirm plugin install?"),
@@ -645,6 +523,12 @@ fun PluginsScreen(
                     }
                     is PendingPluginInstall.OnDemandBundle -> vm.installPlugin(req.bundle.name)
                     is PendingPluginInstall.LocalArchive -> vm.importLocalPlugin(context, req.uri)
+                    is PendingPluginInstall.GitRepo -> vm.importGitPlugin(
+                        url = req.url,
+                        ref = req.ref,
+                        subdir = req.subdir,
+                        accessToken = req.token
+                    )
                 }
                 pendingInstall = null
             },
@@ -652,12 +536,30 @@ fun PluginsScreen(
         )
     }
 
+    if (showGitImportDialog) {
+        GitPluginImportDialog(
+            onSubmit = { url, ref, subdir, token ->
+                val parsed = GitPluginImporter.parseGitSpec(url, explicitRef = ref, explicitSubdir = subdir)
+                val label = parsed.getOrNull()?.displayLabel ?: url.trim()
+                showGitImportDialog = false
+                pendingInstall = PendingPluginInstall.GitRepo(
+                    url = url.trim(),
+                    ref = ref.trim(),
+                    subdir = subdir.trim(),
+                    token = token.trim(),
+                    displayLabel = label
+                )
+            },
+            onDismiss = { showGitImportDialog = false }
+        )
+    }
+
     if (confirmClearStaging) {
         ConfirmDialog(
             title = tr("清理本地插件暂存？", "Clear local plugin staging?"),
             text = tr(
-                "将删除 /root/.dsh/local-plugins/ 下未被当前插件引用的暂存归档与解压目录以释放空间（已安装生效的本地插件文件会自动保留）。",
-                "Deletes unreferenced staged archives under /root/.dsh/local-plugins/ to free disk space. Files referenced by active local plugins are preserved automatically."
+                "将删除 /root/.dsh/local-plugins/ 下的所有暂存归档与解压目录以释放空间。若已有本地插件依赖该暂存路径，后续重新安装时可能需要重新导入。",
+                "This deletes all staged archives and extracted folders under /root/.dsh/local-plugins/ to free disk space. Local plugins referencing these paths may need to be re-imported if reinstalled."
             ),
             confirmLabel = tr("清理", "Clear"),
             destructive = true,
@@ -688,6 +590,101 @@ fun PluginsScreen(
 }
 
 @Composable
+private fun GitPluginImportDialog(
+    onSubmit: (url: String, ref: String, subdir: String, token: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var url by rememberSaveable { mutableStateOf("") }
+    var ref by rememberSaveable { mutableStateOf("") }
+    var subdir by rememberSaveable { mutableStateOf("") }
+    var token by rememberSaveable { mutableStateOf("") }
+    val validation = remember(url, ref, subdir) {
+        if (url.isBlank()) null
+        else GitPluginImporter.parseGitSpec(url, explicitRef = ref, explicitSubdir = subdir).exceptionOrNull()?.message
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
+        title = { Text(tr("从 Git 仓库导入插件", "Import plugin from Git")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "直接通过 HTTPS 拉取仓库归档并解压导入，无需容器内安装 git。支持 GitHub / GitLab / Gitee 链接或 owner/repo 简写。",
+                        "Downloads the repository archive over HTTPS without requiring git in the container. Supports GitHub, GitLab, Gitee, or owner/repo shorthand."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    label = { Text(tr("Git 仓库地址", "Repository URL")) },
+                    placeholder = { Text("https://github.com/owner/dsh-plugin") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = DshnShape.S,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("plugins_git_url_input")
+                )
+                OutlinedTextField(
+                    value = ref,
+                    onValueChange = { ref = it },
+                    singleLine = true,
+                    label = { Text(tr("分支 / Tag / Commit（可选，默认主分支）", "Branch / Tag / Commit (optional)")) },
+                    placeholder = { Text("main") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = DshnShape.S,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = subdir,
+                    onValueChange = { subdir = it },
+                    singleLine = true,
+                    label = { Text(tr("插件子目录（Monorepo 可选）", "Subdirectory (optional for monorepos)")) },
+                    placeholder = { Text("packages/my-dsh-plugin") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = DshnShape.S,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(tr("Access Token（私有仓库可选，不落盘）", "Access Token (optional, not saved)")) },
+                    placeholder = { Text("ghp_...") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    shape = DshnShape.S,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!validation.isNullOrBlank()) {
+                    Text(
+                        validation,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) }
+        },
+        confirmButton = {
+            Button(
+                enabled = url.isNotBlank() && validation == null,
+                onClick = { onSubmit(url, ref, subdir, token) },
+                modifier = Modifier.testTag("plugins_git_confirm_button")
+            ) {
+                Text(tr("下一步", "Next"))
+            }
+        }
+    )
+}
+
+@Composable
 private fun PluginBundleRow(
     bundle: PluginBundleInfo,
     busy: Boolean,
@@ -696,160 +693,124 @@ private fun PluginBundleRow(
     onInstall: () -> Unit,
     onRequestRemove: (() -> Unit)?
 ) {
-    val semantic = LocalDshnColors.current
-    val iconTint = when {
-        bundle.isProtected -> MaterialTheme.colorScheme.secondary
-        bundle.enabled -> semantic.success
-        bundle.isOnDemandMissing -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        DshnIconWell(
-            icon = if (bundle.isProtected) Icons.Rounded.Lock else Icons.Rounded.Extension,
-            tint = iconTint,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = bundle.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (!bundle.version.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = semantic.subtleBg
-                            ) {
-                                Text(
-                                    text = "v${bundle.version}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (bundle.name != bundle.displayName) {
-                        Text(
-                            text = bundle.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.outline,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                when {
-                    busy -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    bundle.isProtected -> StatusPill(tr("核心", "Core"), PillTone.NEUTRAL)
-                    bundle.isOnDemandMissing -> {
-                        FilledTonalButton(
-                            onClick = onInstall,
-                            enabled = !anyBusy,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(tr("安装", "Install"), style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    else -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (bundle.removable && onRequestRemove != null) {
-                                IconButton(
-                                    onClick = onRequestRemove,
-                                    enabled = !anyBusy,
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = tr("卸载", "Remove"),
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(2.dp))
-                            }
-                            Switch(
-                                checked = bundle.enabled,
-                                onCheckedChange = onToggle,
-                                enabled = !anyBusy
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (bundle.description.isNotBlank()) {
-                Text(
-                    text = bundle.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val showMetaRow = bundle.pluginCount > 0 || (!bundle.isProtected && (bundle.enabled || bundle.isOnDemandMissing))
-            if (showMetaRow) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (!bundle.isProtected && bundle.enabled) {
-                        StatusPill(tr("已启用", "Active"), PillTone.SUCCESS, showDot = true)
-                    } else if (bundle.isOnDemandMissing) {
-                        StatusPill(tr("按需下载", "On-demand"), PillTone.INFO)
+                    Text(
+                        text = bundle.displayName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!bundle.version.isNullOrBlank()) {
+                        Text(
+                            text = "v${bundle.version}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
                     }
-                    if (bundle.pluginCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = semantic.subtleBg
-                        ) {
-                            Text(
-                                text = tr("${bundle.pluginCount} 个子插件", "${bundle.pluginCount} plugin(s)"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                    when {
+                        bundle.isProtected -> StatusPill(tr("核心", "Core"), PillTone.NEUTRAL)
+                        bundle.enabled -> StatusPill(tr("已启用", "On"), PillTone.SUCCESS)
+                        bundle.isOnDemandMissing -> StatusPill(tr("按需", "On-demand"), PillTone.INFO)
                     }
+                }
+                if (bundle.name != bundle.displayName) {
+                    Text(
+                        text = bundle.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            if (!bundle.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = tr("状态提示：${bundle.errorMessage}", "Status: ${bundle.errorMessage}"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+            when {
+                busy -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                bundle.isProtected -> Spacer(Modifier.width(4.dp))
+                bundle.isOnDemandMissing -> {
+                    FilledTonalButton(
+                        onClick = onInstall,
+                        enabled = !anyBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = DshnShape.S
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr("安装", "Install"), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (bundle.removable && onRequestRemove != null) {
+                            val delInteraction = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = onRequestRemove,
+                                enabled = !anyBusy,
+                                interactionSource = delInteraction,
+                                modifier = Modifier
+                                    .size(DshnSpace.TouchTarget)
+                                    .pressFeedback(delInteraction, DshnMotion.PressScale)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = tr("卸载", "Remove"),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        DshnSwitch(
+                            checked = bundle.enabled,
+                            onCheckedChange = onToggle,
+                            enabled = !anyBusy
+                        )
+                    }
+                }
             }
+        }
+
+        if (bundle.description.isNotBlank()) {
+            Text(
+                text = bundle.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (bundle.pluginCount > 0) {
+            Text(
+                text = tr("包含 ${bundle.pluginCount} 个子插件", "Contains ${bundle.pluginCount} plugin(s)"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+        if (!bundle.errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = tr("状态提示：${bundle.errorMessage}", "Status: ${bundle.errorMessage}"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
         }
     }
 }
@@ -871,7 +832,7 @@ private fun LazyListScope.pluginBundleSection(
         Text(
             text = tr(titleZh, titleEn),
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
         )
     }
@@ -895,7 +856,7 @@ private fun LazyListScope.pluginBundleSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                if (idx > 0) SettingsDivider(indent = 64.dp)
+                if (idx > 0) SettingsDivider(indent = 16.dp)
                 PluginBundleRow(
                     bundle = bundle,
                     busy = busyPredicate(bundle),
@@ -913,9 +874,9 @@ private fun LazyListScope.pluginBundleSection(
                 text = tr(footerZh, footerEn),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, top = 7.dp)
+                modifier = Modifier.padding(start = 6.dp, top = 8.dp)
             )
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(22.dp))
     }
 }

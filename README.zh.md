@@ -3,9 +3,9 @@
 [English](README.md) | **简体中文**
 
 > **把完整的 DeepSeek Harness（DSH）编码与对话智能体装进原生安卓应用。**  
-> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.5`**（`dev.dshn.app` · 内置 **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**）
+> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.6`**（`dev.dshn.app` · 内置 **`DSH 0.3.0-rc.1`** + **`pnpm 10.34.9`**）
 
-DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.2.2-rc.5`，开箱即用，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
+DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.3.0-rc.1`，开箱即用，支持 **Plan Mode 计划模式**、**实时任务进度轨（`DshnTaskRail`）与 `/goal` 目标控制**、**云端/系统语音听写与朗读**、**历史图片重开回显**、**60/120Hz 动效库**以及 **Android 原生 DNS 桥与 VPN/切网实时同步**，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
 
 ---
 

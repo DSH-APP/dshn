@@ -20,8 +20,10 @@ import dev.dshn.app.data.AppLocaleMode
 import dev.dshn.app.data.AppThemeMode
 import dev.dshn.app.data.resolveIsZhLocale
 
-/** DeepSeek-style brand blue used across the app and the launcher icon. */
+/** DeepSeek-style brand blue for status lights, rings and graphics (UI standard §2, §11.8). */
 val DshnBrandBlue = Color(0xFF4D6BFE)
+/** Accessible text/button blue meeting WCAG >= 4.5:1 on white/light-blue and under white ink (§2, §11.8). */
+val DshnBrandTextBlue = Color(0xFF3D5AF1)
 val DshnBrandGradientStart = Color(0xFF6A86FF)
 val DshnBrandGradientEnd = Color(0xFF2F43D6)
 
@@ -102,7 +104,7 @@ fun tr(zh: String, en: String): String = if (LocalIsZh.current) zh else en
 fun resolveIsZh(mode: AppLocaleMode): Boolean = resolveIsZhLocale(mode)
 
 private val LightColors = lightColorScheme(
-    primary = DshnBrandBlue,
+    primary = DshnBrandTextBlue,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE5EAFF),
     onPrimaryContainer = Color(0xFF15206B),

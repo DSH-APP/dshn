@@ -4,11 +4,6 @@ import dev.dshn.app.data.AppLocaleMode
 import dev.dshn.app.data.resolveIsZhLocale
 
 data class UiStrings(
-    val tabChat: String,
-    val tabSessions: String,
-    val tabTerminal: String,
-    val tabLab: String,
-    val tabSettings: String,
     val runtimeStart: String,
     val runtimeRestart: String,
     val runtimeStop: String,
@@ -56,11 +51,6 @@ data class UiStrings(
 
 object AppStrings {
     private val EN = UiStrings(
-        tabChat = "Chat",
-        tabSessions = "Sessions",
-        tabTerminal = "Term",
-        tabLab = "Lab",
-        tabSettings = "Settings",
         runtimeStart = "Start Runtime",
         runtimeRestart = "Restart",
         runtimeStop = "Stop",
@@ -103,15 +93,10 @@ object AppStrings {
         rootPhantomFixAction = "Apply via Root",
         terminalModeContainer = "Ubuntu Container",
         terminalModeRoot = "Host Root (su)",
-        dshUpgradeAction = "Upgrade DSH to 0.2.2-rc.5"
+        dshUpgradeAction = "Upgrade DSH to 0.2.3-alpha.3"
     )
 
     private val ZH = UiStrings(
-        tabChat = "对话",
-        tabSessions = "会话",
-        tabTerminal = "终端",
-        tabLab = "试验",
-        tabSettings = "设置",
         runtimeStart = "启动运行时",
         runtimeRestart = "重启",
         runtimeStop = "停止",
@@ -154,7 +139,7 @@ object AppStrings {
         rootPhantomFixAction = "Root 一键修复幽灵进程",
         terminalModeContainer = "Ubuntu 容器",
         terminalModeRoot = "宿主机 Root (su)",
-        dshUpgradeAction = "升级 DSH 至 0.2.2-rc.5"
+        dshUpgradeAction = "升级 DSH 至 0.2.3-alpha.3"
     )
 
     fun resolve(mode: AppLocaleMode): UiStrings = if (resolveIsZhLocale(mode)) ZH else EN

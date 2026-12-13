@@ -6,21 +6,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.xml.parsers.DocumentBuilderFactory
 
 class LoopbackThirdPartyTest {
 
     @Test
     fun isLoopbackHostMatchesLocalLoopbackAndRejectsRemoteHosts() {
         assertTrue(isLoopbackHost("127.0.0.1"))
-        assertTrue(isLoopbackHost("127.0.1.1"))
         assertTrue(isLoopbackHost("localhost"))
-        assertTrue(isLoopbackHost("api.localhost"))
+        assertTrue(isLoopbackHost("LocalHost"))
         assertTrue(isLoopbackHost("::1"))
         assertTrue(isLoopbackHost("[::1]"))
-        assertTrue(isLoopbackHost("0:0:0:0:0:0:0:1"))
 
         assertFalse(isLoopbackHost(null))
         assertFalse(isLoopbackHost(""))
@@ -28,6 +29,36 @@ class LoopbackThirdPartyTest {
         assertFalse(isLoopbackHost("192.168.1.10"))
         assertFalse(isLoopbackHost("127.0.0.1.evil.com"))
         assertFalse(isLoopbackHost("127.999.0.1"))
+        // Outside the cleartext / NO_PROXY allow-list, so not treated as local (review R2, option a).
+        assertFalse(isLoopbackHost("127.0.1.1"))
+        assertFalse(isLoopbackHost("api.localhost"))
+        assertFalse(isLoopbackHost("0:0:0:0:0:0:0:1"))
+    }
+
+    @Test
+    fun cleartextConfigAllowsExactlyTheLoopbackHosts() {
+        val xml = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "app/src/main/res/xml/network_security_config.xml") }
+            .first { it.isFile }
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml)
+        val base = doc.getElementsByTagName("base-config").item(0) as Element
+        assertEquals("false", base.getAttribute("cleartextTrafficPermitted"))
+        val domains = doc.getElementsByTagName("domain")
+        val names = (0 until domains.length).map { domains.item(it) as Element }.onEach {
+            assertEquals("${it.textContent} must not open subdomains", "false", it.getAttribute("includeSubdomains"))
+            assertEquals("true", (it.parentNode as Element).getAttribute("cleartextTrafficPermitted"))
+        }.map { it.textContent.trim() }
+        assertEquals(LOOPBACK_HOSTS.sorted(), names.sorted())
+    }
+
+    @Test
+    fun noProxyMergeAppendsTheSameLoopbackHosts() {
+        assertEquals(LOOPBACK_HOSTS.joinToString(","), mergeLoopbackNoProxy(null))
+        assertEquals(
+            "corp.example,localhost,10.0.0.0/8,127.0.0.1,::1",
+            mergeLoopbackNoProxy(" corp.example, localhost ,,10.0.0.0/8")
+        )
+        for (host in LOOPBACK_HOSTS) assertTrue(isLoopbackHost(host))
     }
 
     @Test
@@ -160,7 +191,8 @@ class LoopbackThirdPartyTest {
                 apiKey = "",
                 model = ThirdPartyModelEntry(id = "magpie-chat", enabled = true),
                 testTools = false,
-                testVision = false
+                testVision = false,
+                testAudio = false
             )
             assertEquals("http://127.0.0.1:$port/v1", report.baseUrl)
             assertTrue("expected connectivity PASS: ${report.checks}", report.checks.any { it.id == "connectivity" && it.status == ModelCheckStatus.PASS })

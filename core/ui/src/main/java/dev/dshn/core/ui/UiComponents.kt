@@ -1,14 +1,11 @@
 package dev.dshn.core.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -54,7 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +61,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -74,13 +70,21 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.dshn.core.ui.components.DshnCopyButton
+import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.components.DshnTypingDots
+import dev.dshn.core.ui.motion.DshnHaptics
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.breathing
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 
 enum class PillTone { NEUTRAL, INFO, SUCCESS, WARNING, ERROR }
 
@@ -108,7 +112,7 @@ fun StatusPill(
     modifier: Modifier = Modifier
 ) {
     val (bg, fg, dot) = toneColors(tone)
-    Surface(color = bg, shape = RoundedCornerShape(999.dp), modifier = modifier) {
+    Surface(color = bg, shape = DshnShape.Full, modifier = modifier) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -137,21 +141,11 @@ fun StatusPill(
 @Composable
 fun StatusDot(tone: PillTone, modifier: Modifier = Modifier, size: Dp = 8.dp, pulsing: Boolean = false) {
     val color = toneAccent(tone)
-    val alpha = if (pulsing) {
-        val transition = rememberInfiniteTransition(label = "dot")
-        val a by transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 0.3f,
-            animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-            label = "dotAlpha"
-        )
-        a
-    } else 1f
     Box(
         modifier = modifier
             .size(size)
-            .alpha(alpha)
             .clip(CircleShape)
+            .breathing(enabled = pulsing)
             .background(color)
     )
 }
@@ -183,11 +177,29 @@ private const val SPARK_PATH =
     "M72,29 C72.7,33.3 73.7,34.3 78,35 C73.7,35.7 72.7,36.7 72,41 C71.3,36.7 70.3,35.7 66,35 C70.3,34.3 71.3,33.3 72,29 Z"
 
 @Composable
-fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
+fun BrandMark(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    animated: Boolean = false
+) {
+    val timing = currentMotionTiming()
     val bubble = remember { PathParser().parsePathString(BUBBLE_PATH).toPath() }
     val chevron = remember { PathParser().parsePathString(CHEVRON_PATH).toPath() }
     val cursor = remember { PathParser().parsePathString(CURSOR_PATH).toPath() }
     val spark = remember { PathParser().parsePathString(SPARK_PATH).toPath() }
+    val chevronMeasure = remember(chevron) { PathMeasure().apply { setPath(chevron, false) } }
+    val cursorMeasure = remember(cursor) { PathMeasure().apply { setPath(cursor, false) } }
+    val animChevronPath = remember { Path() }
+    val animCursorPath = remember { Path() }
+    val drawProgress = remember(animated) { Animatable(if (animated && !timing.reduce) 0f else 1f) }
+    LaunchedEffect(animated, timing) {
+        if (!animated || timing.reduce) {
+            drawProgress.snapTo(1f)
+        } else {
+            drawProgress.snapTo(0f)
+            drawProgress.animateTo(1f, timing.tween(DshnMotion.Long + DshnMotion.Medium, DshnMotion.Enter))
+        }
+    }
     val clip = remember {
         Path().apply {
             addRoundRect(
@@ -217,6 +229,7 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
     }
     val chevronColor = Color(0xFF3A50E6)
     Canvas(modifier = modifier.size(size)) {
+        val p = drawProgress.value
         val unit = this.size.minDimension / 72f
         scale(scale = unit, pivot = Offset.Zero) {
             translate(left = -18f, top = -18f) {
@@ -232,9 +245,28 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
                         size = Size(72f, 72f)
                     )
                     drawPath(bubble, Color.White)
-                    drawPath(chevron, chevronColor, style = chevronStroke)
-                    drawPath(cursor, chevronColor, style = chevronStroke)
-                    drawPath(spark, Color.White)
+                    if (p >= 0.999f) {
+                        drawPath(chevron, chevronColor, style = chevronStroke)
+                        drawPath(cursor, chevronColor, style = chevronStroke)
+                        drawPath(spark, Color.White)
+                    } else {
+                        val chevFrac = (p / 0.55f).coerceIn(0f, 1f)
+                        if (chevFrac > 0.001f) {
+                            animChevronPath.reset()
+                            chevronMeasure.getSegment(0f, chevronMeasure.length * chevFrac, animChevronPath, true)
+                            drawPath(animChevronPath, chevronColor, style = chevronStroke)
+                        }
+                        val curFrac = ((p - 0.45f) / 0.35f).coerceIn(0f, 1f)
+                        if (curFrac > 0.001f) {
+                            animCursorPath.reset()
+                            cursorMeasure.getSegment(0f, cursorMeasure.length * curFrac, animCursorPath, true)
+                            drawPath(animCursorPath, chevronColor, style = chevronStroke)
+                        }
+                        val sparkAlpha = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                        if (sparkAlpha > 0.001f) {
+                            drawPath(spark, Color.White, alpha = sparkAlpha)
+                        }
+                    }
                 }
             }
         }
@@ -242,7 +274,7 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Layout scaffolds & Stitch secondary design system primitives
+// Layout scaffolds
 // ---------------------------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -262,18 +294,11 @@ fun SecondaryScaffold(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.25).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!subtitle.isNullOrBlank()) {
                             Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -282,150 +307,26 @@ fun SecondaryScaffold(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("secondary_back_button")) {
+                    val backInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backInteraction,
+                        modifier = Modifier
+                            .pressFeedback(interactionSource = backInteraction, pressedScale = DshnMotion.PressScale)
+                            .testTag("secondary_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("返回", "Back"))
                     }
                 },
                 actions = actions,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                 )
             )
         },
         content = content
     )
-}
-
-/** Tonal rounded-square icon well matching the DSHN Native Mobile Stitch design system. */
-@Composable
-fun DshnIconWell(
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 36.dp,
-    cornerRadius: Dp = 11.dp,
-    iconSize: Dp = 19.dp,
-    containerColor: Color = tint.copy(alpha = 0.12f)
-) {
-    Surface(
-        shape = RoundedCornerShape(cornerRadius),
-        color = containerColor,
-        modifier = modifier.size(size)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(iconSize))
-        }
-    }
-}
-
-/** Top summary hero card used across secondary hubs (Settings, Model, Environment, Bridge, About). */
-@Composable
-fun DshnHeroCard(
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val semantic = LocalDshnColors.current
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (highlighted) semantic.heroBg else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else semantic.cardBorder
-        ),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content
-        )
-    }
-}
-
-data class SegmentedOption<T>(
-    val value: T,
-    val label: String,
-    val icon: ImageVector? = null,
-    val enabled: Boolean = true,
-    val activeTint: Color? = null,
-    val testTag: String? = null
-)
-
-/** Tactile segmented pill control aligned with the Stitch secondary screens (Terminal, Plugins, Virtual Display). */
-@Composable
-fun <T> DshnSegmentedControl(
-    options: List<SegmentedOption<T>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier,
-    pillShape: Boolean = true
-) {
-    val semantic = LocalDshnColors.current
-    val outerShape = RoundedCornerShape(if (pillShape) 999.dp else 14.dp)
-    val innerShape = RoundedCornerShape(if (pillShape) 999.dp else 11.dp)
-    Surface(
-        shape = outerShape,
-        color = semantic.subtleBg,
-        border = BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.7f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            for (opt in options) {
-                val isSelected = opt.value == selected
-                val activeColor = opt.activeTint ?: MaterialTheme.colorScheme.primary
-                val textColor = when {
-                    !opt.enabled -> MaterialTheme.colorScheme.outline
-                    isSelected -> if (opt.activeTint != null) activeColor else MaterialTheme.colorScheme.onSurface
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                val itemMod = Modifier
-                    .weight(1f)
-                    .heightIn(min = 38.dp)
-                    .clip(innerShape)
-                    .let { if (opt.testTag != null) it.testTag(opt.testTag) else it }
-                    .clickable(enabled = opt.enabled) { onSelect(opt.value) }
-                Surface(
-                    shape = innerShape,
-                    color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shadowElevation = if (isSelected) 1.dp else 0.dp,
-                    border = if (isSelected) BorderStroke(0.5.dp, semantic.cardBorder) else null,
-                    modifier = itemMod
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
-                            .alpha(if (opt.enabled) 1f else 0.55f),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (opt.icon != null) {
-                            Icon(
-                                imageVector = opt.icon,
-                                contentDescription = null,
-                                tint = if (isSelected) activeColor else textColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                        }
-                        Text(
-                            text = opt.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 /** A rounded group of settings rows with an optional caption above and footnote below. */
@@ -434,34 +335,20 @@ fun SettingsGroup(
     title: String?,
     modifier: Modifier = Modifier,
     footer: String? = null,
-    trailingHeader: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val semantic = LocalDshnColors.current
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!title.isNullOrBlank() || trailingHeader != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 4.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                if (!title.isNullOrBlank()) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-                trailingHeader?.invoke()
-            }
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+            )
         }
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = DshnShape.L,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, semantic.cardBorder),
             modifier = Modifier.fillMaxWidth()
@@ -473,19 +360,32 @@ fun SettingsGroup(
                 text = footer,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 7.dp)
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp)
             )
         }
     }
 }
 
 @Composable
-fun SettingsDivider(indent: Dp = 64.dp) {
+fun SettingsDivider(indent: Dp = 56.dp) {
     HorizontalDivider(
         modifier = Modifier.padding(start = indent),
         thickness = 1.dp,
-        color = LocalDshnColors.current.cardBorder.copy(alpha = 0.85f)
+        color = LocalDshnColors.current.cardBorder
     )
+}
+
+@Composable
+private fun RowIcon(icon: ImageVector, tint: Color) {
+    Surface(
+        shape = DshnShape.S,
+        color = tint.copy(alpha = 0.12f),
+        modifier = Modifier.size(32.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+    }
 }
 
 @Composable
@@ -501,20 +401,34 @@ fun SettingsRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .heightIn(min = 56.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = androidx.compose.material3.ripple(),
+                            enabled = enabled,
+                            onClick = onClick
+                        )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            DshnIconWell(icon = icon, tint = iconTint)
+            RowIcon(icon, iconTint)
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(
@@ -529,12 +443,10 @@ fun SettingsRow(
             trailing()
         }
         if (onClick != null && showChevron) {
-            Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(20.dp)
+                tint = MaterialTheme.colorScheme.outline
             )
         }
     }
@@ -551,27 +463,38 @@ fun SwitchRow(
     subtitle: String? = null,
     enabled: Boolean = true
 ) {
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .heightIn(min = 56.dp)
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                enabled = enabled
+            ) {
+                val next = !checked
+                DshnHaptics.toggle(view, next)
+                onCheckedChange(next)
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            DshnIconWell(icon = icon, tint = iconTint)
+            RowIcon(icon, iconTint)
             Spacer(Modifier.width(12.dp))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.width(10.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        DshnSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -593,8 +516,7 @@ fun InfoBanner(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = bg,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f))
+        shape = DshnShape.M
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -641,7 +563,6 @@ fun InfoBanner(
                         Spacer(Modifier.width(4.dp))
                         Button(
                             onClick = onAction,
-                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = bg),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                         ) { Text(actionLabel) }
@@ -654,27 +575,7 @@ fun InfoBanner(
 
 @Composable
 fun TypingDots(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
-    val transition = rememberInfiniteTransition(label = "typing")
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (i in 0 until 3) {
-            val a by transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 600, delayMillis = i * 160),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "typingDot$i"
-            )
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .alpha(a)
-                    .clip(CircleShape)
-                    .background(color)
-            )
-        }
-    }
+    DshnTypingDots(modifier = modifier, color = color)
 }
 
 @Composable
@@ -683,7 +584,6 @@ fun DshnSectionCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
     highlighted: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
@@ -691,25 +591,25 @@ fun DshnSectionCard(
     val semantic = LocalDshnColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = DshnShape.L,
         color = if (highlighted) semantic.heroBg else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else semantic.cardBorder
+            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else semantic.cardBorder
         )
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (icon != null) DshnIconWell(icon = icon, tint = iconTint)
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (icon != null) RowIcon(icon, MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = title, style = MaterialTheme.typography.titleMedium)
                     if (!subtitle.isNullOrBlank()) {
                         Text(
                             text = subtitle,
@@ -735,7 +635,7 @@ fun CopyableCodeBox(
     val semantic = LocalDshnColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = DshnShape.S,
         color = semantic.codeBg,
         border = BorderStroke(1.dp, semantic.cardBorder)
     ) {
@@ -754,14 +654,12 @@ fun CopyableCodeBox(
                         modifier = Modifier.weight(1f)
                     )
                     if (onCopy != null) {
-                        IconButton(onClick = onCopy, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                Icons.Rounded.ContentCopy,
-                                contentDescription = tr("复制", "Copy"),
-                                modifier = Modifier.size(15.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        DshnCopyButton(
+                            onCopy = onCopy,
+                            contentDescription = tr("复制", "Copy"),
+                            iconSize = 15.dp,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -791,23 +689,30 @@ fun ConfirmDialog(
     destructive: Boolean = false,
     dismissLabel: String = tr("取消", "Cancel")
 ) {
+    val view = LocalView.current
+    val confirmInteraction = remember { MutableInteractionSource() }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
         title = { Text(title) },
         text = { Text(text, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             Button(
                 onClick = {
+                    if (destructive) DshnHaptics.reject(view) else DshnHaptics.confirm(view)
                     onDismiss()
                     onConfirm()
                 },
+                interactionSource = confirmInteraction,
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 } else ButtonDefaults.buttonColors(),
-                modifier = Modifier.testTag("confirm_dialog_confirm_button")
+                modifier = Modifier
+                    .pressFeedback(interactionSource = confirmInteraction, pressedScale = DshnMotion.PressScale)
+                    .testTag("confirm_dialog_confirm_button")
             ) { Text(confirmLabel) }
         },
         dismissButton = {
@@ -826,17 +731,25 @@ fun <T> ChoiceDialog(
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val view = LocalView.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = DshnShape.XL,
         title = { Text(title) },
         text = {
             Column {
                 for ((value, label) in options) {
+                    val rowInteraction = remember { MutableInteractionSource() }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
+                            .pressFeedback(interactionSource = rowInteraction, pressedScale = DshnMotion.PressScaleLarge)
+                            .clip(DshnShape.S)
+                            .clickable(
+                                interactionSource = rowInteraction,
+                                indication = androidx.compose.material3.ripple()
+                            ) {
+                                DshnHaptics.tick(view)
                                 onSelect(value)
                                 onDismiss()
                             }

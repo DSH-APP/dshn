@@ -1,6 +1,6 @@
 /**
  * Insert-only Cordis plugin injected via `dsh --profile acp --patch /opt/dshn/dshn-bridge.patch.yml`.
- * Exposes read-only session listing / surface projection, live context inspection
+ * Exposes read-only session listing / surface projection, stored history images, live context inspection
  * (system prompt, tools, skills, token breakdown & cache hit rate), slash commands,
  * DSH plugin bundle management, and human-in-the-loop ask_user_question responses
  * over a bind-mounted Unix domain socket.
@@ -46,6 +46,23 @@ function sendLine(socket, payload) {
   if (!socket.destroyed && socket.writable) {
     socket.write(`${JSON.stringify(payload)}\n`);
   }
+}
+
+const IMAGE_REF_ID = /^sha256:[a-f0-9]{64}$/;
+const IMAGE_REF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+// DSH normalizes stored pictures to <= 4 MiB; refuse references that claim far more than that.
+const MAX_HISTORY_IMAGE_BYTES = 16 * 1024 * 1024;
+
+/** Minimal durable image reference accepted by AttachmentStore.readImage(), or null when malformed. */
+function normalizeImageRef(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { attachmentId, mediaType, bytes, width, height } = raw;
+  if (typeof attachmentId !== "string" || !IMAGE_REF_ID.test(attachmentId)) return null;
+  if (typeof mediaType !== "string" || !IMAGE_REF_TYPES.has(mediaType)) return null;
+  for (const n of [bytes, width, height]) {
+    if (!Number.isSafeInteger(n) || n <= 0) return null;
+  }
+  return { attachmentId, mediaType, bytes, width, height };
 }
 
 function truncateText(text, maxChars) {
@@ -357,6 +374,7 @@ export function apply(ctx) {
         });
         const vars = assembled?.variables ?? {};
         for (const sec of assembled?.sections ?? []) {
+          if (sec?.retire) continue;
           const rawText =
             sec?.interpolate === false
               ? String(sec?.text ?? "")
@@ -652,6 +670,31 @@ export function apply(ctx) {
           }
         }
 
+        case "attachments.image": {
+          // Read-only: history keeps only the durable reference, so the app fetches the stored picture
+          // to show it again. readImage() re-verifies the sha256 and the declared type/size/dimensions.
+          const store = ctx.get("attachments");
+          if (!store || typeof store.readImage !== "function") {
+            return fail("UNAVAILABLE", "attachments service is not loaded");
+          }
+          const ref = normalizeImageRef(params.ref);
+          if (!ref) return fail("INVALID_ATTACHMENT_REF", "attachment reference is invalid");
+          if (ref.bytes > MAX_HISTORY_IMAGE_BYTES) {
+            return reply({ ok: false, code: "ATTACHMENT_TOO_LARGE", message: `attachment is ${ref.bytes} bytes` });
+          }
+          try {
+            const { data } = await store.readImage(ref);
+            const buf = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+            return reply({ ok: true, mediaType: ref.mediaType, bytes: buf.byteLength, base64: buf.toString("base64") });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: err?.code ?? "ATTACHMENT_READ_FAILED",
+              message: err?.message ?? String(err),
+            });
+          }
+        }
+
         case "sessions.delete": {
           const sessionId = typeof params.sessionId === "string" ? params.sessionId.trim() : "";
           if (!sessionId) {
@@ -914,6 +957,288 @@ export function apply(ctx) {
             ok: true,
             liveApplied: false,
             restartRequired: true,
+          });
+        }
+
+        case "speech.status": {
+          const stt = ctx.get("speechToText");
+          const tts = ctx.get("textToSpeech");
+          return reply({
+            ok: true,
+            sttAvailable: Boolean(stt && typeof stt.transcribe === "function"),
+            ttsAvailable: Boolean(tts && typeof tts.synthesize === "function"),
+            stt:
+              stt && typeof stt.snapshot === "function"
+                ? stt.snapshot()
+                : stt && typeof stt.listProviders === "function"
+                  ? { providers: stt.listProviders() }
+                  : null,
+            tts: tts && typeof tts.snapshot === "function" ? tts.snapshot() : null,
+          });
+        }
+
+        case "speech.transcribe": {
+          const stt = ctx.get("speechToText");
+          if (!stt || typeof stt.resolve !== "function" || typeof stt.transcribe !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "speechToText service is not loaded in DSH runtime",
+            });
+          }
+          const wavPath = typeof params.wavPath === "string" ? path.resolve(params.wavPath) : "";
+          const bridgeRoot = path.resolve(path.dirname(sockPath));
+          if (!wavPath || !isStrictSubpath(bridgeRoot, wavPath) || !fs.existsSync(wavPath)) {
+            return fail("INVALID_PARAMS", `WAV audio file not found inside bridge dir: ${wavPath}`);
+          }
+          const audio = fs.readFileSync(wavPath);
+          const language = typeof params.language === "string" && params.language.trim() ? params.language.trim() : "auto";
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(new Error("Speech transcription timed out")), 45000);
+          try {
+            const spec = stt.resolve({ audio, language });
+            const res = await stt.transcribe(spec, ac.signal);
+            return reply({
+              ok: true,
+              text: String(res?.text ?? ""),
+              audioSeconds: Number(res?.audioSeconds ?? 0),
+              inferenceSeconds: Number(res?.inferenceSeconds ?? 0),
+              provider: spec?.provider?.info?.id ?? "deepseek-asr",
+            });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: String(err?.code ?? "transcription-failed"),
+              diagnostic: err?.message ?? String(err),
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        case "speech.synthesize": {
+          const tts = ctx.get("textToSpeech");
+          if (!tts || typeof tts.resolve !== "function" || typeof tts.synthesize !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "textToSpeech service is not loaded in DSH runtime",
+            });
+          }
+          const text = typeof params.text === "string" ? params.text.trim() : "";
+          if (!text) return fail("INVALID_PARAMS", "text is required");
+          const outPath = typeof params.outPath === "string" ? path.resolve(params.outPath) : "";
+          const bridgeRoot = path.resolve(path.dirname(sockPath));
+          if (!outPath || !isStrictSubpath(bridgeRoot, outPath)) {
+            return fail("INVALID_PARAMS", `outPath must be inside ${bridgeRoot}`);
+          }
+          const voice = typeof params.voice === "string" && params.voice.trim() ? params.voice.trim() : undefined;
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(new Error("Speech synthesis timed out")), 60000);
+          try {
+            const maxChars = 4500;
+            const chunks = [];
+            for (let i = 0; i < text.length; i += maxChars) {
+              chunks.push(text.slice(i, i + maxChars));
+            }
+            const audioBuffers = [];
+            let sampleRate = 24000;
+            let usedVoice = voice ?? "stella";
+            let providerId = "deepseek-tts";
+            for (const segment of chunks) {
+              const spec = tts.resolve(voice ? { text: segment, voice } : { text: segment });
+              sampleRate = Number(spec?.provider?.info?.audio?.sampleRate ?? 24000);
+              usedVoice = String(spec?.voice ?? usedVoice);
+              providerId = String(spec?.provider?.info?.id ?? providerId);
+              for await (const pcmChunk of tts.synthesize(spec, ac.signal)) {
+                if (pcmChunk && pcmChunk.byteLength > 0) {
+                  audioBuffers.push(Buffer.from(pcmChunk));
+                }
+              }
+            }
+            const merged = Buffer.concat(audioBuffers);
+            fs.writeFileSync(outPath, merged, { mode: 0o600 });
+            return reply({
+              ok: true,
+              sampleRate,
+              encoding: "pcm-s16le",
+              bytes: merged.byteLength,
+              voice: usedVoice,
+              provider: providerId,
+            });
+          } catch (err) {
+            return reply({
+              ok: false,
+              code: String(err?.code ?? "synthesis-failed"),
+              diagnostic: err?.message ?? String(err),
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        case "session.state": {
+          const requestedSid = typeof params.sessionId === "string" && params.sessionId.trim()
+            ? params.sessionId.trim()
+            : undefined;
+          const agent = findAgent(requestedSid);
+          const planSvc = ctx.get("planMode");
+          const goalSvc = ctx.get("goals");
+          let planMode = { available: Boolean(planSvc && typeof planSvc.set === "function"), active: false, pending: null };
+          let goal = null;
+          let todos = [];
+
+          if (agent && planSvc && typeof planSvc.get === "function") {
+            try {
+              const ps = planSvc.get(agent);
+              if (ps && typeof ps === "object") {
+                planMode = {
+                  available: true,
+                  active: Boolean(ps.active),
+                  pending: typeof ps.pending === "boolean" ? ps.pending : null,
+                };
+              }
+            } catch {}
+          }
+
+          if (agent && goalSvc && typeof goalSvc.get === "function") {
+            try {
+              const gv = goalSvc.get(agent);
+              if (gv && typeof gv === "object") {
+                goal = {
+                  id: String(gv.id ?? ""),
+                  revision: Number(gv.revision ?? 1),
+                  objective: String(gv.objective ?? ""),
+                  phase: String(gv.phase ?? "active"),
+                  roundsStarted: Number(gv.roundsStarted ?? 0),
+                  maxGoalRounds: Number(gv.maxGoalRounds ?? 0),
+                  activation: String(gv.activation ?? "disarmed"),
+                  blockedCode: gv.blockedReason?.code ? String(gv.blockedReason.code) : null,
+                  blockedMessage: gv.blockedReason?.message ? String(gv.blockedReason.message) : null,
+                };
+              }
+            } catch {}
+          }
+
+          // Extract latest todo/write snapshot from the live session or persisted log.
+          try {
+            const liveEvents = typeof agent?.session?.events === "function"
+              ? agent.session.events()
+              : Array.isArray(agent?.session?.events)
+                ? agent.session.events
+                : null;
+            if (Array.isArray(liveEvents)) {
+              for (let i = liveEvents.length - 1; i >= 0; i--) {
+                const ev = liveEvents[i];
+                if (ev?.type === "todo/write" && Array.isArray(ev?.data?.todos)) {
+                  todos = ev.data.todos
+                    .filter((item) => item && typeof item.content === "string" && item.content.trim())
+                    .map((item) => ({
+                      content: item.content.trim(),
+                      status: String(item.status ?? "pending"),
+                    }));
+                  break;
+                }
+              }
+            } else if (requestedSid) {
+              const persistence = ctx.get("sessionPersistence");
+              if (persistence && typeof persistence.read === "function") {
+                const loaded = await persistence.read(requestedSid);
+                const evs = loaded?.events ?? [];
+                for (let i = evs.length - 1; i >= 0; i--) {
+                  const ev = evs[i];
+                  if (ev?.type === "todo/write" && Array.isArray(ev?.data?.todos)) {
+                    todos = ev.data.todos
+                      .filter((item) => item && typeof item.content === "string" && item.content.trim())
+                      .map((item) => ({
+                        content: item.content.trim(),
+                        status: String(item.status ?? "pending"),
+                      }));
+                    break;
+                  }
+                }
+              }
+            }
+          } catch {}
+
+          return reply({
+            ok: true,
+            sessionId: agent?.session?.id ?? requestedSid ?? null,
+            planMode,
+            goal,
+            todos,
+          });
+        }
+
+        case "plan.set": {
+          const planSvc = ctx.get("planMode");
+          if (!planSvc || typeof planSvc.set !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "planMode service is not loaded in DSH runtime",
+            });
+          }
+          const agent = findAgent(typeof params.sessionId === "string" ? params.sessionId.trim() : undefined);
+          if (!agent) {
+            return fail("SESSION_NOT_LIVE", "No live agent found for session");
+          }
+          const active = Boolean(params.active);
+          const outcome = String(planSvc.set(agent, active) ?? "noop");
+          const next = typeof planSvc.get === "function" ? planSvc.get(agent) : { active };
+          return reply({
+            ok: true,
+            outcome,
+            active: Boolean(next?.active),
+            pending: typeof next?.pending === "boolean" ? next.pending : null,
+          });
+        }
+
+        case "goal.control": {
+          const goalSvc = ctx.get("goals");
+          if (!goalSvc || typeof goalSvc.get !== "function") {
+            return reply({
+              ok: false,
+              code: "service-unavailable",
+              diagnostic: "goals service is not loaded in DSH runtime",
+            });
+          }
+          const agent = findAgent(typeof params.sessionId === "string" ? params.sessionId.trim() : undefined);
+          if (!agent) {
+            return fail("SESSION_NOT_LIVE", "No live agent found for session");
+          }
+          const action = typeof params.action === "string" ? params.action.trim().toLowerCase() : "";
+          const current = goalSvc.get(agent);
+          if (!current) {
+            return reply({ ok: false, code: "GOAL_NOT_FOUND", diagnostic: "No active goal in this session" });
+          }
+          const ref = { id: current.id, revision: current.revision };
+          let updated = null;
+          if (action === "pause" && typeof goalSvc.pause === "function") {
+            updated = goalSvc.pause(agent, ref);
+          } else if (action === "resume" && typeof goalSvc.resume === "function") {
+            updated = goalSvc.resume(agent, ref);
+          } else if (action === "clear" && typeof goalSvc.clear === "function") {
+            goalSvc.clear(agent, ref);
+            updated = null;
+          } else {
+            return fail("INVALID_PARAMS", `Unsupported goal action: ${action}`);
+          }
+          return reply({
+            ok: true,
+            goal: updated
+              ? {
+                  id: String(updated.id ?? ""),
+                  revision: Number(updated.revision ?? 1),
+                  objective: String(updated.objective ?? ""),
+                  phase: String(updated.phase ?? "active"),
+                  roundsStarted: Number(updated.roundsStarted ?? 0),
+                  maxGoalRounds: Number(updated.maxGoalRounds ?? 0),
+                  activation: String(updated.activation ?? "disarmed"),
+                  blockedCode: updated.blockedReason?.code ? String(updated.blockedReason.code) : null,
+                  blockedMessage: updated.blockedReason?.message ? String(updated.blockedReason.message) : null,
+                }
+              : null,
           });
         }
 

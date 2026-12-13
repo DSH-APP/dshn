@@ -3,6 +3,8 @@ package dev.dshn.app.runtime
 import dev.dshn.app.acp.PermissionOption
 import dev.dshn.app.data.AcpApprovalPolicy
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -167,5 +169,20 @@ class AcpPermissionApprovalStoreTest {
         }
         assertNull(store.lookupToolCall("sess-1", "call_1"))
         assertNotNull(store.lookupToolCall("sess-1", "call_200"))
+    }
+
+    @Test
+    fun recordToolCallPreservesToolKindAndRawCommandWithoutWorkdirPrefix() {
+        val store = AcpPermissionApprovalStore()
+        val input = buildJsonObject {
+            put("command", "du -sh uploads/*")
+            put("workdir", "/root")
+        }
+        store.recordToolCall("sess-1", "call_kind_1", "bash", input, toolKind = "execute")
+        val meta = store.lookupToolCall("sess-1", "call_kind_1")
+        assertNotNull(meta)
+        assertEquals("execute", meta?.toolKind)
+        assertEquals("du -sh uploads/*", meta?.rawCommand)
+        assertEquals("[/root] du -sh uploads/*", meta?.commandOrTarget)
     }
 }

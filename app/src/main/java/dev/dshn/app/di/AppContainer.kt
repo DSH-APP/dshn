@@ -14,6 +14,7 @@ import dev.dshn.app.data.AndroidClipboardHelper
 import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
+import dev.dshn.app.runtime.ContainerDnsBridge
 import dev.dshn.app.runtime.ContainerLauncher
 import dev.dshn.app.runtime.DeepSeekAccountManager
 import dev.dshn.app.runtime.EnvManager
@@ -21,6 +22,7 @@ import dev.dshn.app.runtime.EnvironmentCoordinator
 import dev.dshn.app.runtime.RuntimeController
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.TerminalPtySession
+import dev.dshn.app.runtime.VoiceManager
 import dev.dshn.app.security.AuditLogger
 import dev.dshn.feature.bridge.DeviceBridgeViewModel
 import dev.dshn.feature.chat.ChatViewModel
@@ -44,6 +46,13 @@ class AppContainer(application: Application) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val containerLauncher: ContainerLauncher = ContainerLauncher(application)
+    val containerDnsBridge: ContainerDnsBridge = ContainerDnsBridge(
+        role = "app",
+        bridgeDir = containerLauncher.bridgeDir,
+        rootfs = containerLauncher.rootfs,
+        scope = appScope,
+        androidContext = application
+    ).apply { start() }
     val settingsStore: SettingsStore = SettingsStore(application)
     val auditLogger: AuditLogger = AuditLogger(application.filesDir)
     val envManager: EnvManager = EnvManager(application, containerLauncher)
@@ -105,6 +114,15 @@ class AppContainer(application: Application) {
         scope = appScope
     )
 
+    val voiceManager: VoiceManager = VoiceManager(
+        context = application,
+        runtimeController = runtimeController,
+        containerLauncher = containerLauncher,
+        settingsStore = settingsStore,
+        statusBannerBus = statusBannerBus,
+        scope = appScope
+    )
+
     /**
      * Re-evaluates whether the first-run setup wizard is required using the latest persisted
      * settings, API key state, and rootfs readiness. Called on every Activity launch so finishing
@@ -144,6 +162,7 @@ class AppContainer(application: Application) {
         settingsStore = settingsStore,
         runtimeSessionCoordinator = runtimeSessionCoordinator,
         environmentCoordinator = environmentCoordinator,
+        voiceManager = voiceManager,
         clipboardHelper = clipboardHelper,
         statusBannerBus = statusBannerBus
     )

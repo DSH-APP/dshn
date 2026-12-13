@@ -7,6 +7,7 @@ import android.system.Os
 import android.system.OsConstants
 import dev.dshn.app.acp.AcpClient
 import dev.dshn.app.acp.AcpConfigOption
+import dev.dshn.app.acp.AttachmentImageRefs
 import dev.dshn.app.acp.AcpException
 import dev.dshn.app.acp.McpServerConfig
 import dev.dshn.app.acp.PermissionOutcome
@@ -105,6 +106,13 @@ class RuntimeSupervisor(
     private val envManager = EnvManager(context, launcher)
     private val bridgeSockFile = File(launcher.bridgeDir, "session-bridge.sock")
     val bridgeClient = SessionBridgeClient(bridgeSockFile, scope)
+    private val dnsBridge = ContainerDnsBridge(
+        role = "runtime",
+        bridgeDir = launcher.bridgeDir,
+        rootfs = launcher.rootfs,
+        scope = scope,
+        androidContext = context
+    )
 
     private val runtimeDir = File(launcher.rootFilesDir, "runtime").apply { mkdirs() }
     val ipcXferDir = File(runtimeDir, "ipc-xfer").apply { mkdirs() }
@@ -145,7 +153,12 @@ class RuntimeSupervisor(
     private val wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dshn:runtime-turn")
 
     init {
+        dnsBridge.start()
         subscribeBridgeEvents()
+    }
+
+    fun shutdown() {
+        dnsBridge.stop()
     }
 
     private fun subscribeBridgeEvents() {
@@ -211,6 +224,8 @@ class RuntimeSupervisor(
             updateState(RuntimeLifecycleState.ERROR, "Container rootfs or bxroot binary missing")
             return
         }
+        dnsBridge.start()
+        dnsBridge.syncNetworkConfig(bumpGeneration = true)
 
         settingsStore.ensureContainerConfigSynced()
         val settings = settingsStore.current()
@@ -297,7 +312,7 @@ class RuntimeSupervisor(
             updateState(RuntimeLifecycleState.STARTING, "Waiting for ACP initialize handshake...")
             val init = client.initialize(timeoutMs = 60_000)
             val caps = client.agentCapabilities
-            // agentInfo.version is a label hard-coded in DSH's dsh-acp ("0.0.1"), not the DSH
+            // agentInfo.version is a label hard-coded in DSH's dsh-acp ("0.0.1" in 0.2.3-alpha.3), not the DSH
             // or protocol version; log the negotiated protocol and the installed DSH instead so it isn't misread.
             val agentName = runCatching { init["agentInfo"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
             val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
@@ -746,6 +761,14 @@ class RuntimeSupervisor(
         return LargePayloadXfer.encode(ipcXferDir, "surface", obj.toString())
     }
 
+    /** Reads one stored history picture (<= 4 MiB after DSH normalization) as `{ok, mediaType, bytes, base64}`. */
+    suspend fun readAttachmentImageFromBridge(refJson: String): String {
+        val ref = AttachmentImageRefs.parse(refJson)
+            ?: throw IllegalArgumentException("INVALID_ATTACHMENT_REF: attachment reference is invalid")
+        val obj = bridgeClient.readAttachmentImageJson(ref)
+        return LargePayloadXfer.encode(ipcXferDir, "img", obj.toString())
+    }
+
     suspend fun listCommandsFromBridge(sessionId: String?): String {
         val cmds = bridgeClient.listCommands(sessionId)
         return json.encodeToString(cmds)
@@ -788,6 +811,36 @@ class RuntimeSupervisor(
 
     suspend fun syncProvidersFromBridge(providersJson: String): String {
         val res = bridgeClient.syncProvidersJson(providersJson)
+        return res.toString()
+    }
+
+    suspend fun getSpeechStatusFromBridge(): String {
+        val res = bridgeClient.speechStatusJson()
+        return res.toString()
+    }
+
+    suspend fun transcribeSpeechFromBridge(wavContainerPath: String, language: String): String {
+        val res = bridgeClient.speechTranscribeJson(wavContainerPath, language)
+        return res.toString()
+    }
+
+    suspend fun synthesizeSpeechFromBridge(text: String, voice: String, outContainerPath: String): String {
+        val res = bridgeClient.speechSynthesizeJson(text, voice, outContainerPath)
+        return res.toString()
+    }
+
+    suspend fun getSessionRuntimeStateFromBridge(sessionId: String?): String {
+        val res = bridgeClient.sessionStateJson(sessionId)
+        return res.toString()
+    }
+
+    suspend fun setPlanModeFromBridge(sessionId: String, active: Boolean): String {
+        val res = bridgeClient.setPlanModeJson(sessionId, active)
+        return res.toString()
+    }
+
+    suspend fun controlGoalFromBridge(sessionId: String, action: String): String {
+        val res = bridgeClient.controlGoalJson(sessionId, action)
         return res.toString()
     }
 

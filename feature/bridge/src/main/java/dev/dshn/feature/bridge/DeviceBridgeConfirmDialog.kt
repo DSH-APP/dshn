@@ -1,40 +1,14 @@
 package dev.dshn.feature.bridge
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import dev.dshn.app.bridge.BridgeConfirmDecision
 import dev.dshn.app.bridge.DeviceBridgeMcpServer
 import dev.dshn.app.bridge.PendingBridgeConfirmation
-import dev.dshn.core.ui.InfoBanner
-import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
-import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.ApprovalMoreOption
+import dev.dshn.core.ui.components.ApprovalRiskAssessment
+import dev.dshn.core.ui.components.ApprovalRiskLevel
+import dev.dshn.core.ui.components.DshnApprovalSheet
 import dev.dshn.core.ui.tr
 
 @Composable
@@ -46,133 +20,94 @@ internal fun bridgeCapabilityGroupLabel(group: String): String = when (group) {
     else -> group
 }
 
+/**
+ * Classifies a device-bridge confirmation into the unified DSHN approval risk tiers (§11.4):
+ * Root, ADB, screen control, and non-rememberable actions always require 900 ms hold-to-approve.
+ */
+internal fun classifyBridgeConfirmationRisk(req: PendingBridgeConfirmation): ApprovalRiskAssessment = when {
+    req.isRootAction -> ApprovalRiskAssessment(
+        level = ApprovalRiskLevel.HIGH,
+        reasonZh = "高风险 · 宿主机 Root (uid=0)",
+        reasonEn = "High risk · Host Root (uid=0)"
+    )
+    req.capabilityGroup == DeviceBridgeMcpServer.GROUP_ADB -> ApprovalRiskAssessment(
+        level = ApprovalRiskLevel.HIGH,
+        reasonZh = "高风险 · 无线 ADB 命令",
+        reasonEn = "High risk · Wireless ADB"
+    )
+    req.capabilityGroup == DeviceBridgeMcpServer.GROUP_SCREEN_CONTROL -> ApprovalRiskAssessment(
+        level = ApprovalRiskLevel.HIGH,
+        reasonZh = "高风险 · 屏幕操控",
+        reasonEn = "High risk · Screen control"
+    )
+    !req.canRemember -> ApprovalRiskAssessment(
+        level = ApprovalRiskLevel.HIGH,
+        reasonZh = "高风险 · 受保护设备操作",
+        reasonEn = "High risk · Protected device action"
+    )
+    else -> ApprovalRiskAssessment(
+        level = ApprovalRiskLevel.MEDIUM,
+        reasonZh = "中风险 · 设备桥操作",
+        reasonEn = "Medium risk · Device bridge action"
+    )
+}
+
 @Composable
 fun DeviceBridgeConfirmDialog(
     req: PendingBridgeConfirmation,
     onDecision: (BridgeConfirmDecision) -> Unit
 ) {
-    val semantic = LocalDshnColors.current
     val isRoot = req.isRootAction
     val groupLabel = bridgeCapabilityGroupLabel(req.capabilityGroup)
+    val risk = classifyBridgeConfirmationRisk(req)
 
-    AlertDialog(
-        onDismissRequest = { onDecision(BridgeConfirmDecision.DENY) },
-        icon = {
-            Icon(
-                imageVector = if (isRoot) Icons.Rounded.Security else Icons.Rounded.Shield,
-                contentDescription = null,
-                tint = if (isRoot) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                if (isRoot) tr("确认以 Root 身份执行", "Confirm Root (uid=0) action") else tr("确认设备操作", "Confirm device action"),
-                style = MaterialTheme.typography.titleLarge,
-                color = if (isRoot) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(req.tool, if (isRoot) PillTone.ERROR else PillTone.INFO)
-                    if (isRoot) StatusPill(tr("宿主机超级用户", "Host superuser"), PillTone.ERROR, showDot = true)
-                }
-                Text(req.summary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                if (req.detail.isNotBlank()) {
-                    Surface(
-                        color = semantic.codeBg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            req.detail,
-                            modifier = Modifier.padding(10.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-                InfoBanner(
-                    text = if (!req.canRemember && isRoot) {
-                        tr(
-                            "该高危 Root 命令受安全策略强制保护，每次执行均需手动确认。",
-                            "This privileged Root command requires mandatory per-call confirmation under current security policy."
-                        )
-                    } else {
-                        tr(
-                            "屏幕上来自其他应用的内容可能包含诱导指令。请确认这个操作确实是你想让 DSH 做的。",
-                            req.promptInjectionWarning
-                        )
-                    },
-                    tone = if (isRoot) PillTone.ERROR else PillTone.WARNING
-                )
+    val warningText = if (!req.canRemember && isRoot) {
+        tr(
+            "该高危 Root 命令受安全策略强制保护，每次执行均需按住确认。",
+            "This privileged Root command requires mandatory hold confirmation under current security policy."
+        )
+    } else {
+        tr(
+            "屏幕上来自其他应用的内容可能包含诱导指令。请确认这个操作确实是你想让 DSH 做的。",
+            req.promptInjectionWarning
+        )
+    }
 
-                if (req.canRemember) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
-                        Button(
-                            onClick = { onDecision(BridgeConfirmDecision.ALLOW_GROUP_FOR_SESSION) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("bridge_confirm_allow_group_button")
-                        ) {
-                            Text(tr("允许并免确认「$groupLabel」", "Allow \"$groupLabel\" this session"))
-                        }
-                        FilledTonalButton(
-                            onClick = { onDecision(BridgeConfirmDecision.ALLOW_ALL_FOR_SESSION) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("bridge_confirm_allow_all_button")
-                        ) {
-                            Text(tr("本次运行允许全部设备操作", "Allow all device actions this session"))
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedButton(
-                                onClick = { onDecision(BridgeConfirmDecision.ALLOW_ONCE) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("bridge_confirm_allow_button")
-                            ) { Text(tr("仅允许本次", "Allow once")) }
-                            OutlinedButton(
-                                onClick = { onDecision(BridgeConfirmDecision.DENY) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("bridge_confirm_deny_button")
-                            ) { Text(tr("拒绝", "Deny")) }
-                        }
-                    }
-                }
-            }
+    val moreOptions = if (req.canRemember) {
+        listOf(
+            ApprovalMoreOption(
+                label = tr("允许并免确认「$groupLabel」", "Allow \"$groupLabel\" this session"),
+                testTag = "bridge_confirm_allow_group_button"
+            ) { onDecision(BridgeConfirmDecision.ALLOW_GROUP_FOR_SESSION) },
+            ApprovalMoreOption(
+                label = tr("本次运行允许全部设备操作", "Allow all device actions this session"),
+                testTag = "bridge_confirm_allow_all_button",
+                isWarning = true
+            ) { onDecision(BridgeConfirmDecision.ALLOW_ALL_FOR_SESSION) }
+        )
+    } else {
+        emptyList()
+    }
+
+    DshnApprovalSheet(
+        requestKey = req.id,
+        risk = risk,
+        title = req.summary.ifBlank {
+            if (isRoot) tr("确认以 Root 身份执行", "Confirm Root (uid=0) action")
+            else tr("确认设备操作", "Confirm device action")
         },
-        confirmButton = {
-            if (!req.canRemember) {
-                Button(
-                    onClick = { onDecision(BridgeConfirmDecision.ALLOW_ONCE) },
-                    modifier = Modifier.testTag("bridge_confirm_allow_button"),
-                    colors = if (isRoot) {
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = MaterialTheme.colorScheme.onError
-                        )
-                    } else ButtonDefaults.buttonColors()
-                ) { Text(tr("允许本次", "Allow once")) }
-            }
-        },
-        dismissButton = {
-            if (!req.canRemember) {
-                OutlinedButton(
-                    onClick = { onDecision(BridgeConfirmDecision.DENY) },
-                    modifier = Modifier.testTag("bridge_confirm_deny_button")
-                ) { Text(tr("拒绝", "Deny")) }
-            }
-        }
+        codeText = req.detail,
+        toolName = req.tool,
+        extraBadgeText = if (isRoot) tr("宿主机超级用户", "Host superuser") else null,
+        extraBadgeTone = PillTone.ERROR,
+        warningBannerText = warningText,
+        warningBannerTone = if (isRoot) PillTone.ERROR else PillTone.WARNING,
+        onAllowOnce = { onDecision(BridgeConfirmDecision.ALLOW_ONCE) },
+        onReject = { onDecision(BridgeConfirmDecision.DENY) },
+        onCancel = { onDecision(BridgeConfirmDecision.DENY) },
+        moreOptions = moreOptions,
+        allowOnceTestTag = "bridge_confirm_allow_button",
+        rejectTestTag = "bridge_confirm_deny_button",
+        showCancelButton = false
     )
 }

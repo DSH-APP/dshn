@@ -150,7 +150,9 @@ class EnvironmentCoordinator(
         }
         // Keep calling ensureRuntimeAssets() unconditionally (not deferred until after the upgrade
         // decision): it also keeps the staged dshn-bridge.patch.yml filtered down to entries that
-        // actually exist in whatever DSH tree is currently on disk (see EnvManager.ensureRuntimeAssets).
+        // actually exist in whatever DSH tree is currently on disk (see EnvManager.ensureRuntimeAssets),
+        // so an old env whose upgrade below fails or is deferred still gets the new bridge scripts
+        // plus a warning-free, consistent patch instead of ERR_MODULE_NOT_FOUND on boot.
         val currentManifest = envManager.ensureRuntimeAssets()
         _envManifest.value = currentManifest
         scope.launch(Dispatchers.IO) {

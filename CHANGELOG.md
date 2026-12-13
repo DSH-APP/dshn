@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0-rc.6 (2026-12-13, feat/rust-perf-engine · DSH 0.3.0-rc.1)
+
+### Upgraded — `@deepseek-ai/dsh@0.3.0-rc.1` Runtime, UI & Feature Alignment
+- **Bundled Official `@deepseek-ai/dsh@0.3.0-rc.1` (ACP Slim, `35.58 MB`)**:
+  - Upgraded bundled runtime environment to `0.4.0-u24.04.5-n24.22.3-dsh0.3.0-rc.1-pnpm10.34.9-acp-glibc` (`428` reachable packages, `8` verified ELF64 AArch64 native binaries, `--dump-config` verified) with automatic overwrite-upgrade detection preserving user API keys and sessions.
+  - Aligned `DshContainerConfigSync` (`pi-ai 1.9.0` `COMPLETIONS_COMPAT_GATE` adding `requiresNonNullAssistantContent`, `requiresToolsWithToolHistory`, `promptCacheKeyMode`) and `ApprovalRiskClassifier` for all `0.3.0-rc.1` tools (`apply_patch`, `todo_write`, `exit_plan_mode`, `create_goal`/`update_goal`, `subagent`/`subagent_fork`, `team_task_*`, `run_code`, `enter_worktree`/`exit_worktree`, `document_*`, `session_search`).
+- **DSH `0.3.0-rc.1` Plan Mode, Live Todo Task Rail & Goal Banner (`dshn-session-bridge.mjs`, `SessionActivityStrip`, `ChatComposer`)**:
+  - Added `session.state`, `plan.set`, and `goal.control` bridge RPCs wired to `ctx.planMode`, `ctx.goals`, and `todo/write` events (with zero-lag live streaming interception of `todo_write` tool calls).
+  - Added a one-tap **Plan Mode (`计划` / `Plan`)** toggle chip right in the composer toolbar mirroring `ctx.planMode` (`active` + `pending` states).
+  - Added `SessionActivityStrip` above the message list rendering a collapsible **Task Checklist powered by `DshnTaskRail`** (with animated live comet on `in_progress` steps) and a live **`/goal` Goal Status Banner** (objective, phase dot, round counter `X/Y`, Pause/Resume/Clear controls).
+- **Merged Full Alpha Track Improvements (Preserving All RC Fixes)**:
+  - **DNS Architecture Root Fix**: `ContainerDnsBridge` (loopback-only authenticated TCP DNS bridge + `ConnectivityManager.NetworkCallback` live `/etc/resolv.conf` & dual-stack `/etc/hosts` sync, VPN anti-leak), 4-tier `dshn-dns-preload.cjs` (with working public DNS fallback & accurate `ENOTFOUND` error codes), `NODE_OPTIONS` deduplication, host API DNS error diagnostics, and `WirelessAdbClient` dual-stack DNS fallback.
+  - **Voice Input (ASR) & Read-Aloud (TTS)**: Reused Alpha's Voice UI (`DshnVoiceOrb`, mic button, speaker voice settings menu with DeepSeek Cloud Stella/Tide + Android System TTS, Auto/Cloud/System ASR) backed by `0.3.0-rc.1`'s official `dsh-experimental-speech-to-text` + `dsh-text-to-speech` services.
+  - **Claude UI & Motion Library (60Hz / 120Hz)**: Unified all production screens onto `DshnTokens`, `DshnMotion`, `DshnShape`, and 60/120Hz frame-rate-aware components (`DesignTokenGuardTest` verified) while retaining RC's `tok/s` generation speed telemetry (`GenerationSpeedTracker`), Android 11–14 `clone3` SIGSYS(159) fix (`libbxroot-runtime.so`), Android 11–17 Wireless ADB STLS/mTLS fix, bundled offline `pnpm 10.34.9`, and `LocalPluginImporter` + `GitPluginImporter`.
+  - **Historical Images on Session Reopen**: Restored durable attachment thumbnails via `attachments.image` bridge RPC (`AttachmentImageRefs`, `SurfaceHistoryFold`).
+
 ## 0.4.0-rc.5 (2026-12-11, feat/rust-perf-engine · DSH 0.2.2-rc.5)
 
 ### Fixed — Android 11–14 (API 30–34) Container `exit=159 (SIGSYS / clone3)` Crash & Runtime Diagnostics

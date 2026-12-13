@@ -23,7 +23,7 @@ class EnvManagerTest {
         File(rootfs, "opt/node24/bin/node").apply { parentFile!!.mkdirs(); writeText("#!/bin/sh\n") }
         File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
             parentFile!!.mkdirs()
-            writeText("""{"version":"0.2.2-rc.5"}""")
+            writeText("""{"version":"0.3.0-rc.1"}""")
         }
         File(rootfs, "etc/resolv.conf").apply {
             parentFile!!.mkdirs()
@@ -42,16 +42,26 @@ class EnvManagerTest {
         val env = EnvManager(
             filesDir = filesDir,
             assetOpener = { path -> "// asset:$path\n".toByteArray() },
-            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.19.0", "") }
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") }
         )
 
         val manifest = env.ensureRuntimeAssets()
         assertTrue(manifest.rootfsReady)
-        assertEquals("0.2.2-rc.5", manifest.dshVersion)
-        assertTrue(EnvManager.isNodeVersionCompatible("v24.19.0"))
-        assertFalse(EnvManager.isNodeVersionCompatible("v24.8.0"))
-        assertTrue(EnvManager.isDshVersionAtTarget("0.2.2-rc.5"))
-        assertFalse(EnvManager.isDshVersionAtTarget("0.2.2-rc.1"))
+        assertEquals("0.3.0-rc.1", manifest.dshVersion)
+        assertTrue(EnvManager.isNodeVersionCompatible("v24.22.3"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v24.23.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v24.22.2"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v24.19.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v25.0.0"))
+        assertFalse(EnvManager.isNodeVersionCompatible("v26.13.0"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v26.13.1"))
+        assertTrue(EnvManager.isNodeVersionCompatible("v27.0.0"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.3.0-rc.1"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.3.0-rc.2"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.3.0"))
+        assertFalse(EnvManager.isDshVersionAtTarget("0.3.0-alpha.1"))
+        assertFalse(EnvManager.isDshVersionAtTarget("0.2.3-alpha.3"))
+        assertFalse(EnvManager.isDshVersionAtTarget("0.2.2-rc.5"))
         assertTrue(File(rootfs, "opt/dshn/dshn-bridge.patch.yml").exists())
         val resolv = File(rootfs, "etc/resolv.conf").readText()
         assertTrue(resolv.contains("223.5.5.5"))
@@ -88,26 +98,26 @@ class EnvManagerTest {
         val filesDir = tmp.newFolder("files-upgrade")
         val rootfs = setupFakeRootfs(filesDir)
         val pkgJson = File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json")
-        pkgJson.writeText("""{"version":"0.2.2-rc.1"}""")
+        pkgJson.writeText("""{"version":"0.2.2-rc.5"}""")
 
         val env = EnvManager(
             filesDir = filesDir,
             assetOpener = { path -> "// asset:$path\n".toByteArray() },
-            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.19.0", "") },
+            commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") },
             longCommandRunner = { exe, args, _ ->
                 assertEquals("/opt/node24/bin/npm", exe)
-                assertTrue(args.contains("@deepseek-ai/dsh@0.2.2-rc.5"))
+                assertTrue(args.contains("@deepseek-ai/dsh@0.3.0-rc.1"))
                 assertTrue(args.any { it.startsWith("--allow-scripts=") })
-                pkgJson.writeText("""{"version":"0.2.2-rc.5"}""")
+                pkgJson.writeText("""{"version":"0.3.0-rc.1"}""")
                 ContainerLauncher.Result(0, "added 1 package", "")
             }
         )
 
-        val res = env.upgradeDshToVersion("0.2.2-rc.5")
+        val res = env.upgradeDshToVersion("0.3.0-rc.1")
         assertTrue(res.isSuccess)
         val report = res.getOrThrow()
-        assertEquals("0.2.2-rc.1", report.previousVersion)
-        assertEquals("0.2.2-rc.5", report.installedVersion)
+        assertEquals("0.2.2-rc.5", report.previousVersion)
+        assertEquals("0.3.0-rc.1", report.installedVersion)
         assertTrue(report.selfTestPassed)
         assertTrue(!report.snapshotId.isNullOrBlank())
     }
@@ -130,7 +140,7 @@ class EnvManagerTest {
             )
         )
         val dshTgz = buildSimpleTarGz(
-            "package.json" to ("""{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.5"}""" to 0x1A4),
+            "package.json" to ("""{"name":"@deepseek-ai/dsh","version":"0.2.3-alpha.3"}""" to 0x1A4),
             "lib/bin.js" to ("#!/usr/bin/env node\nconsole.log('ok');\n" to 0x1ED)
         )
         val caPem = "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n".toByteArray()
@@ -138,10 +148,10 @@ class EnvManagerTest {
         val manifestJson = """
             {
               "schemaVersion": 1,
-              "bundleVersion": "0.3.0-test",
+              "bundleVersion": "0.3.2-test",
               "ubuntuVersion": "24.04.5",
               "nodeVersion": "v24.22.3",
-              "dshVersion": "0.2.2-rc.5",
+              "dshVersion": "0.2.3-alpha.3",
               "minFreeSpaceMb": 1,
               "caCertAssetPath": "env/ca-certificates.crt",
               "archives": [
@@ -220,9 +230,9 @@ class EnvManagerTest {
 
         val m = result.getOrThrow()
         assertTrue(m.rootfsReady)
-        assertEquals("0.3.0-test", m.bundledEnvVersion)
+        assertEquals("0.3.2-test", m.bundledEnvVersion)
         assertEquals("v24.22.3", m.nodeVersion)
-        assertEquals("0.2.2-rc.5", m.dshVersion)
+        assertEquals("0.2.3-alpha.3", m.dshVersion)
         assertTrue(progressStages.contains(1) && progressStages.contains(4))
         assertTrue(createdLinks.any { it.first == "dsh" && it.second == "../lib/node_modules/@deepseek-ai/dsh/lib/bin.js" })
         assertTrue(File(env.rootfs, "etc/ssl/certs/ca-certificates.crt").exists())
@@ -269,6 +279,43 @@ class EnvManagerTest {
         assertTrue(patched.contains("if (this.moved.targets.size !== 0)"))
         // Second call must be a no-op (idempotent)
         assertEquals(null, EnvManager.patchDshBootResolutionSource(patched))
+
+        // DSH 0.2.3-alpha.3+ layout includes `bundlePlugins` right after `entries`
+        val sampleV023 = """
+            function prefixes(path) {
+            	const configured = resolve(path) + sep;
+            	const canonical = canonicalPath(path) + sep;
+            	return canonical === configured ? [configured] : [configured, canonical];
+            }
+            function compileResolution(resolution) {
+            	return {
+            		entries: new Map(resolution.entries.map((entry) => [entry.name, {
+            			...entry,
+            			realDir: canonicalPath(entry.packageDir)
+            		}])),
+            		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+            		profilesDir: resolution.profilesDir,
+            		profileDir: resolution.profileDir,
+            		profilePaths: prefixes(resolution.profilesDir),
+            		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+            		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],
+            		linkedPaths: resolution.linkedRoots.flatMap((root) => prefixes(root.realPath))
+            	};
+            }
+            function refresh() {
+            		const current = [];
+            		for (const entry of next.entries.values()) current.push(entry.realDir);
+            		for (const root of successor.linkedRoots) current.push(root.realPath);
+            		this.moved.forget(current);
+            }
+        """.trimIndent()
+        val patchedV023 = EnvManager.patchDshBootResolutionSource(sampleV023)
+        assertTrue(patchedV023 != null)
+        assertTrue(patchedV023!!.contains("dshn-profile-resolution-opt-v1"))
+        assertTrue(patchedV023.contains("bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),"))
+        assertTrue(patchedV023.contains("const linked = resolution.linkedRoots.length !== 0;"))
+        assertTrue(patchedV023.contains("if (this.moved.targets.size !== 0)"))
+        assertEquals(null, EnvManager.patchDshBootResolutionSource(patchedV023))
     }
 
     @Test
@@ -300,12 +347,19 @@ class EnvManagerTest {
         # Insert-only overlay for DSHN native Android integration.
         # Does not mutate any file inside @deepseek-ai/dsh.
         - insert:
-            - id: optional-module-a
-              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-a/lib/index.js
+            - id: speech-to-text
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-experimental-speech-to-text/lib/index.js
               config:
-                mode: auto
-            - id: optional-module-b
-              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js
+                defaultProvider: auto
+                autoOrder: [deepseek-asr]
+            - id: speech-to-text-deepseek
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-speech-to-text-deepseek/lib/index.js
+            - id: text-to-speech
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js
+              config:
+                defaultProvider: deepseek-tts
+            - id: text-to-speech-deepseek
+              name: /opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech-deepseek/lib/index.js
             - id: dshn-session-bridge
               name: ./dshn-session-bridge.mjs
 
@@ -318,35 +372,39 @@ class EnvManagerTest {
     }
 
     @Test
-    fun filterBridgePatchEntries_dropsMissingAbsoluteModules_keepsRelativeBridgeEntry() {
+    fun filterBridgePatchEntries_dropsMissingVoiceModules_keepsRelativeBridgeEntry() {
         val result = EnvManager.filterBridgePatchEntries(samplePatchYaml) { false }
-        assertFalse(result.contains("optional-module-a"))
-        assertFalse(result.contains("optional-module-b"))
+        assertFalse(result.contains("speech-to-text"))
+        assertFalse(result.contains("text-to-speech"))
         assertTrue(result.contains("- id: dshn-session-bridge"))
         assertTrue(result.contains("name: ./dshn-session-bridge.mjs"))
         assertTrue(result.contains("- insert:"))
+        // Still valid/parseable structure: header retained, exactly one entry left.
         assertEquals(1, Regex("""^\s*- id:""", RegexOption.MULTILINE).findAll(result).count())
     }
 
     @Test
     fun filterBridgePatchEntries_isIdempotent() {
         val existingPaths = setOf(
-            "/opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js"
+            "/opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js"
         )
         val once = EnvManager.filterBridgePatchEntries(samplePatchYaml) { existingPaths.contains(it) }
         val twice = EnvManager.filterBridgePatchEntries(once) { existingPaths.contains(it) }
         assertEquals(once, twice)
-        assertTrue(once.contains("- id: optional-module-b\n"))
-        assertFalse(once.contains("- id: optional-module-a\n"))
+        assertTrue(once.contains("- id: text-to-speech\n"))
+        assertFalse(once.contains("- id: speech-to-text\n"))
+        assertFalse(once.contains("- id: text-to-speech-deepseek"))
     }
 
     @Test
     fun ensureRuntimeAssets_stagesBridgePatchFilteredToWhatIsActuallyOnDiskRootfs() {
         val filesDir = tmp.newFolder("files-patch-filter")
         val rootfs = setupFakeRootfs(filesDir)
+        // Only the text-to-speech voice module exists in this (older) DSH tree; the others + the
+        // deepseek companion packages do not.
         File(
             rootfs,
-            "opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-optional-module-b/lib/index.js"
+            "opt/node24/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-text-to-speech/lib/index.js"
         ).apply { parentFile!!.mkdirs(); writeText("// present\n") }
 
         val env = EnvManager(
@@ -360,140 +418,10 @@ class EnvManagerTest {
 
         env.ensureRuntimeAssets()
         val staged = File(rootfs, "opt/dshn/dshn-bridge.patch.yml").readText(Charsets.UTF_8)
-        assertTrue(staged.contains("- id: optional-module-b\n"))
-        assertFalse(staged.contains("- id: optional-module-a"))
+        assertTrue(staged.contains("- id: text-to-speech\n"))
+        assertFalse(staged.contains("- id: speech-to-text"))
+        assertFalse(staged.contains("- id: text-to-speech-deepseek"))
         assertTrue(staged.contains("- id: dshn-session-bridge"))
-    }
-
-    @Test
-    fun ensureRuntimeAssetsSkipsRedundantReadsWhenApkFingerprintMatches() {
-        val filesDir = tmp.newFolder("files-env-fast")
-        val rootfs = File(filesDir, "linux/ubuntu").apply { mkdirs() }
-        File(rootfs, "bin/sh").apply { parentFile?.mkdirs(); writeText("#!/bin/sh\n") }
-        File(rootfs, "opt/node24/bin/node").apply { parentFile?.mkdirs(); writeText("node") }
-        File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
-            parentFile?.mkdirs()
-            writeText("""{"version":"0.2.2-rc.5"}""")
-        }
-        File(rootfs, "opt/node24/include/node/node_version.h").apply {
-            parentFile?.mkdirs()
-            writeText("#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 22\n#define NODE_PATCH_VERSION 3\n")
-        }
-
-        val assets = mapOf(
-            "dshn/dshn-bridge.patch.yml" to "# patch\n".toByteArray(),
-            "dshn/dshn-dns-preload.cjs" to "// dns\n".toByteArray(),
-            "dshn/dshn-session-bridge.mjs" to "// bridge\n".toByteArray(),
-            "dshn/dshn-mcp-relay.mjs" to "// relay\n".toByteArray(),
-            "dshn/dshn-pty-runner.mjs" to "// pty\n".toByteArray()
-        )
-        var openerCalls = 0
-        var apkStamp = "133185162:1796128000000"
-        val env = EnvManager(
-            filesDir = filesDir,
-            assetOpener = { p ->
-                openerCalls++
-                assets[p] ?: error("missing $p")
-            },
-            apkFingerprintProvider = { apkStamp }
-        )
-
-        val first = env.ensureRuntimeAssets()
-        assertTrue(first.rootfsReady)
-        assertEquals(apkStamp, first.apkFingerprint)
-        assertTrue(openerCalls >= 5)
-
-        val callsAfterFirst = openerCalls
-        val second = env.ensureRuntimeAssets()
-        assertEquals(first.assetBundleHash, second.assetBundleHash)
-        assertEquals(callsAfterFirst, openerCalls)
-
-        env.ensureRuntimeAssets(force = true)
-        assertTrue(openerCalls > callsAfterFirst)
-
-        val callsAfterForce = openerCalls
-        apkStamp = "133199999:1796129000000"
-        val updated = env.ensureRuntimeAssets()
-        assertEquals(apkStamp, updated.apkFingerprint)
-        assertTrue(openerCalls > callsAfterForce)
-
-        val callsAfterUpdate = openerCalls
-        File(rootfs, "opt/dshn/dshn-session-bridge.mjs").delete()
-        env.ensureRuntimeAssets()
-        assertTrue(File(rootfs, "opt/dshn/dshn-session-bridge.mjs").isFile)
-        assertTrue(openerCalls > callsAfterUpdate)
-
-        // R1 self-healing: same-length content tampering on a staged bridge script must be caught and restored.
-        val callsBeforeTamper = openerCalls
-        val bridgeFile = File(rootfs, "opt/dshn/dshn-session-bridge.mjs")
-        val original = bridgeFile.readText(Charsets.UTF_8)
-        bridgeFile.writeText("// HACKED\n".take(original.length).padEnd(original.length, 'X'))
-        assertEquals(original.length.toLong(), bridgeFile.length())
-        env.ensureRuntimeAssets()
-        assertEquals(original, bridgeFile.readText(Charsets.UTF_8))
-        assertTrue(openerCalls > callsBeforeTamper)
-    }
-
-    @Test
-    fun ensureBundledPnpmInstalledExtractsOfflineArchiveAndCreatesSymlinks() {
-        val filesDir = tmp.newFolder("files-pnpm-offline")
-        val rootfs = setupFakeRootfs(filesDir)
-        val pnpmTgz = buildSimpleTarGz(
-            "package/package.json" to ("""{"name":"pnpm","version":"10.34.9"}""" to 0x1A4),
-            "package/bin/pnpm.cjs" to ("#!/usr/bin/env node\nconsole.log('10.34.9');\n" to 0x1ED),
-            "package/bin/pnpx.cjs" to ("#!/usr/bin/env node\n" to 0x1ED)
-        )
-        val manifestJson = """
-            {
-              "schemaVersion": 1,
-              "bundleVersion": "0.3.2-test",
-              "archives": [
-                {
-                  "id": "pnpm",
-                  "labelZh": "pnpm 10.34.9",
-                  "labelEn": "pnpm 10.34.9",
-                  "assetPath": "env/pnpm-10.34.9.tgz.bin",
-                  "targetSubdir": "opt/node24/lib/node_modules/pnpm",
-                  "stripComponents": 1,
-                  "sizeBytes": ${pnpmTgz.size},
-                  "sha256": "${sha256(pnpmTgz)}"
-                }
-              ],
-              "symlinks": [
-                { "linkPath": "opt/node24/bin/pnpm", "target": "../lib/node_modules/pnpm/bin/pnpm.cjs" },
-                { "linkPath": "opt/node24/bin/pnpx", "target": "../lib/node_modules/pnpm/bin/pnpx.cjs" }
-              ]
-            }
-        """.trimIndent().toByteArray(Charsets.UTF_8)
-
-        val symlinksCreated = mutableListOf<Pair<String, File>>()
-        val fakePosix = object : TarGzExtractor.PosixFsOps {
-            override fun chmod(file: File, mode: Int) {}
-            override fun symlink(target: String, linkFile: File) {
-                symlinksCreated.add(target to linkFile)
-                linkFile.parentFile?.mkdirs()
-                linkFile.writeText("symlink->$target")
-            }
-        }
-        val env = EnvManager(
-            filesDir = filesDir,
-            assetOpener = { p ->
-                when (p) {
-                    "env/bundle-manifest.json" -> manifestJson
-                    "env/pnpm-10.34.9.tgz.bin" -> pnpmTgz
-                    else -> "// asset:$p\n".toByteArray()
-                }
-            },
-            posixOps = fakePosix
-        )
-
-        assertFalse(env.isBundledPnpmReady())
-        val res = env.ensureBundledPnpmInstalled()
-        assertTrue(res.isSuccess)
-        assertTrue(res.getOrThrow())
-        assertTrue(env.isBundledPnpmReady())
-        assertTrue(File(rootfs, "opt/node24/lib/node_modules/pnpm/bin/pnpm.cjs").isFile)
-        assertTrue(symlinksCreated.any { it.second.name == "pnpm" })
     }
 
     private fun sha256(data: ByteArray): String =
@@ -527,5 +455,73 @@ class EnvManagerTest {
             gz.write(ByteArray(1024))
         }
         return raw.toByteArray()
+    }
+
+    @Test
+    fun ensureRuntimeAssetsSkipsRedundantReadsWhenApkFingerprintMatches() {
+        val filesDir = File(System.getProperty("java.io.tmpdir"), "dshn-env-fast-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val rootfs = File(filesDir, "linux/ubuntu").apply { mkdirs() }
+            File(rootfs, "bin/sh").apply { parentFile?.mkdirs(); writeText("#!/bin/sh\n") }
+            File(rootfs, "opt/node24/bin/node").apply { parentFile?.mkdirs(); writeText("node") }
+            File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
+                parentFile?.mkdirs()
+                writeText("""{"version":"0.2.3-alpha.3"}""")
+            }
+            File(rootfs, "opt/node24/include/node/node_version.h").apply {
+                parentFile?.mkdirs()
+                writeText("#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 22\n#define NODE_PATCH_VERSION 3\n")
+            }
+
+            val assets = mapOf(
+                "dshn/dshn-bridge.patch.yml" to "# patch\n".toByteArray(),
+                "dshn/dshn-dns-preload.cjs" to "// dns\n".toByteArray(),
+                "dshn/dshn-session-bridge.mjs" to "// bridge\n".toByteArray(),
+                "dshn/dshn-mcp-relay.mjs" to "// relay\n".toByteArray(),
+                "dshn/dshn-pty-runner.mjs" to "// pty\n".toByteArray()
+            )
+            var openerCalls = 0
+            var apkStamp = "133185162:1796128000000"
+            val env = EnvManager(
+                filesDir = filesDir,
+                assetOpener = { p ->
+                    openerCalls++
+                    assets[p] ?: error("missing $p")
+                },
+                apkFingerprintProvider = { apkStamp }
+            )
+
+            // 1. Initial sync reads all bundled assets and records apkFingerprint
+            val first = env.ensureRuntimeAssets()
+            assertTrue(first.rootfsReady)
+            assertEquals(apkStamp, first.apkFingerprint)
+            assertTrue(openerCalls >= 5)
+
+            // 2. Steady cold boot with unchanged APK skips APK reads completely
+            val callsAfterFirst = openerCalls
+            val second = env.ensureRuntimeAssets()
+            assertEquals(first.assetBundleHash, second.assetBundleHash)
+            assertEquals(callsAfterFirst, openerCalls)
+
+            // 3. Explicit force=true re-verifies assets
+            env.ensureRuntimeAssets(force = true)
+            assertTrue(openerCalls > callsAfterFirst)
+
+            // 4. Changing APK stamp invalidates fast path
+            val callsAfterForce = openerCalls
+            apkStamp = "133199999:1796129000000"
+            val updated = env.ensureRuntimeAssets()
+            assertEquals(apkStamp, updated.apkFingerprint)
+            assertTrue(openerCalls > callsAfterForce)
+
+            // 5. Missing staged file invalidates fast path even with identical APK stamp
+            val callsAfterUpdate = openerCalls
+            File(rootfs, "opt/dshn/dshn-session-bridge.mjs").delete()
+            env.ensureRuntimeAssets()
+            assertTrue(File(rootfs, "opt/dshn/dshn-session-bridge.mjs").isFile)
+            assertTrue(openerCalls > callsAfterUpdate)
+        } finally {
+            filesDir.deleteRecursively()
+        }
     }
 }

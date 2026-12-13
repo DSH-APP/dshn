@@ -3,6 +3,7 @@ package dev.dshn.app.runtime
 import dev.dshn.app.data.DEEPSEEK_PLATFORM_ORIGIN
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.dshn.app.data.formatNetworkFailureMessage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -215,6 +216,12 @@ class DeepSeekAccountClient(
             val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
             val text = stream?.use { readBoundedUtf8(it, MAX_RESPONSE_BYTES) }.orEmpty()
             return parseEnvelope(status, text)
+        } catch (e: DeepSeekAccountApiException) {
+            throw e
+        } catch (e: DeepSeekAccountUnauthorizedException) {
+            throw e
+        } catch (t: Throwable) {
+            throw DeepSeekAccountApiException(0, formatNetworkFailureMessage(t, url.toString()))
         } finally {
             conn.disconnect()
         }
@@ -256,7 +263,7 @@ class DeepSeekAccountClient(
     }
 
     companion object {
-        const val DEFAULT_CLIENT_VERSION = "0.2.2-rc.5"
+        const val DEFAULT_CLIENT_VERSION = "0.3.0-rc.1"
         const val CODE_UNAUTHORIZED = 40003
         const val USAGE_URL = "$DEEPSEEK_PLATFORM_ORIGIN/usage"
         const val TOP_UP_URL = "$DEEPSEEK_PLATFORM_ORIGIN/top_up"

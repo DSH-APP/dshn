@@ -173,7 +173,7 @@ class DshContainerConfigSyncTest {
         val gemini = ModelCapabilityCatalog.inferDefaults("google/gemini-2.5-pro")
         assertEquals(1_048_576, gemini.contextWindow)
         assertEquals(65_536, gemini.maxTokens)
-        assertTrue(gemini.supportsTools && gemini.supportsImage && gemini.supportsReasoning)
+        assertTrue(gemini.supportsTools && gemini.supportsImage && gemini.supportsAudio && gemini.supportsReasoning)
 
         val parsed = ModelConfigTester.parseChatSummary(
             """{"model":"gpt-4o-2024","choices":[{"message":{"content":"Red","tool_calls":[{"function":{"name":"get_server_time"}}]}}]}"""
@@ -183,6 +183,7 @@ class DshContainerConfigSyncTest {
         assertEquals(listOf("get_server_time"), parsed.toolCallNames)
         assertTrue(ModelConfigTester.TINY_RED_PNG_BASE64.length > 40)
         assertFalse(ModelConfigTester.TINY_RED_PNG_BASE64.contains('\n'))
+        assertTrue(ModelConfigTester.TINY_SILENT_WAV_BASE64.length > 60)
     }
 
     @Test

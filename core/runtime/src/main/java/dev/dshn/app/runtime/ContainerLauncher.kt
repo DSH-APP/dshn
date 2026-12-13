@@ -3,6 +3,7 @@ package dev.dshn.app.runtime
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import dev.dshn.app.data.mergeLoopbackNoProxy
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -112,6 +113,7 @@ class ContainerLauncher(private val context: Context) {
         put("DSH_PERMISSION_MODE", permissionMode)
         put("DSHN_SESSION_BRIDGE_SOCK", "/run/dshn-bridge/session-bridge.sock")
         put("DSHN_DEVICE_MCP_SOCK", "/run/dshn-bridge/device-mcp.sock")
+        put("DSHN_DNS_BRIDGE_DIR", "/run/dshn-bridge")
 
         val caBundle = File(rootfs, "etc/ssl/certs/ca-certificates.crt")
         if (caBundle.exists()) {
@@ -142,13 +144,7 @@ class ContainerLauncher(private val context: Context) {
 
         // Ensure local loopback targets (e.g. on-device third-party OpenAI servers) always bypass
         // any inherited proxy environment variables inside bxroot.
-        val existingNoProxy = (this["NO_PROXY"] ?: this["no_proxy"]).orEmpty()
-            .split(',')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        val mergedNoProxy = (existingNoProxy + listOf("localhost", "127.0.0.1", "::1"))
-            .distinct()
-            .joinToString(",")
+        val mergedNoProxy = mergeLoopbackNoProxy(this["NO_PROXY"] ?: this["no_proxy"])
         put("NO_PROXY", mergedNoProxy)
         put("no_proxy", mergedNoProxy)
 

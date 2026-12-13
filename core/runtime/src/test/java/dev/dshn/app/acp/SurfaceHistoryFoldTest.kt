@@ -1,7 +1,10 @@
 package dev.dshn.app.acp
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +12,92 @@ import org.junit.Test
 
 class SurfaceHistoryFoldTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    private val imgA = "sha256:" + "a".repeat(64)
+    private val imgB = "sha256:" + "b".repeat(64)
+
+    private fun imageBlock(id: String, extra: String = "") =
+        """{"type": "image", "attachment": {"attachmentId": "$id", "mediaType": "image/jpeg", "bytes": 2048, "width": 640, "height": 480$extra}}"""
+
+    @Test
+    fun keepsDurableImageRefsOutOfTheText() {
+        val eventsJson = """
+        [
+          {"seq": 1, "type": "user/message", "data": {"source": {"kind": "user"}, "content": [
+            {"type": "text", "text": "这两张图有什么不同？"},
+            ${imageBlock(imgA, ", \"name\": \"left.jpg\"")},
+            ${imageBlock(imgB)}
+          ]}},
+          {"seq": 2, "type": "user/message", "data": {"content": [${imageBlock(imgA)}]}},
+          {"seq": 3, "type": "assistant/message", "data": {"message": {"content": [
+            {"type": "text", "text": "Here is the crop"},
+            ${imageBlock(imgB)}
+          ]}}}
+        ]
+        """.trimIndent()
+
+        val turns = SurfaceHistoryFold.foldEvents(json.parseToJsonElement(eventsJson).jsonArray)
+        assertEquals(3, turns.size)
+        assertEquals("这两张图有什么不同？", turns[0].text)
+        assertEquals(listOf(imgA, imgB), turns[0].images.map { it.attachmentId })
+        assertEquals("left.jpg", turns[0].images[0].name)
+        assertEquals("image/jpeg", turns[0].images[1].mediaType)
+        val ref = json.parseToJsonElement(turns[0].images[0].refJson)
+        assertEquals(AttachmentImageRefs.parse(ref.toString()).toString(), turns[0].images[0].refJson)
+
+        // An image-only message still becomes a bubble instead of disappearing.
+        assertEquals("user", turns[1].role)
+        assertEquals("", turns[1].text)
+        assertEquals(1, turns[1].images.size)
+
+        assertEquals("Here is the crop", turns[2].text)
+        assertEquals(listOf(imgB), turns[2].images.map { it.attachmentId })
+    }
+
+    @Test
+    fun labelsFileBlocksAndUnusableImagesInsteadOfDumpingJson() {
+        val eventsJson = """
+        [
+          {"seq": 1, "type": "user/message", "data": {"content": [
+            {"type": "text", "text": "see attached"},
+            {"type": "file", "attachment": {"attachmentId": "$imgA", "name": "notes.txt", "bytes": 10}},
+            {"type": "image", "attachment": {"attachmentId": "sha256:XYZ", "mediaType": "image/png"}},
+            {"type": "image", "mimeType": {"nested": true}}
+          ]}}
+        ]
+        """.trimIndent()
+
+        val turns = SurfaceHistoryFold.foldEvents(json.parseToJsonElement(eventsJson).jsonArray)
+        assertEquals(1, turns.size)
+        assertEquals("see attached\n[File: notes.txt]\n[Image: image/png]\n[Image: image]", turns[0].text)
+        assertTrue(turns[0].images.isEmpty())
+    }
+
+    @Test
+    fun attachesImagesToTheLatestMessageOfAFastChatHandoff() {
+        val sid = "sess-img-1"
+        val packed = FastChatHandoff.pack(
+            listOf(FastChatHandoffTurn("user", "先聊两句"), FastChatHandoffTurn("assistant", "好的")),
+            "看看这张图",
+            sessionId = sid
+        )
+        val content = buildJsonArray {
+            add(buildJsonObject {
+                put("type", "text")
+                put("text", packed)
+            })
+            add(json.parseToJsonElement(imageBlock(imgA)))
+        }
+        val events = json.parseToJsonElement(
+            """[{"seq": 7, "type": "user/message", "data": {"source": {"kind": "user"}, "content": $content}}]"""
+        ).jsonArray
+
+        val turns = SurfaceHistoryFold.foldEvents(events, sessionId = sid)
+        assertEquals(listOf("user", "assistant", "user"), turns.map { it.role })
+        assertEquals("看看这张图", turns[2].text)
+        assertEquals(listOf(imgA), turns[2].images.map { it.attachmentId })
+        assertTrue(turns[0].images.isEmpty())
+    }
 
     @Test
     fun foldsUserAssistantAndPairsToolOutcomeUnknown() {

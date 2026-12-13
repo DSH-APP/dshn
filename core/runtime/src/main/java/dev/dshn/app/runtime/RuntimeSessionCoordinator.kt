@@ -29,10 +29,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -144,8 +146,21 @@ class RuntimeSessionCoordinator(
     private val _pluginsRestartRequired = MutableStateFlow(false)
     val pluginsRestartRequired: StateFlow<Boolean> = _pluginsRestartRequired.asStateFlow()
 
+    private val _lastCompletedAssistantMessage = MutableStateFlow<Pair<String, String>?>(null)
+    val lastCompletedAssistantMessage: StateFlow<Pair<String, String>?> = _lastCompletedAssistantMessage.asStateFlow()
+
+    private val _planMode = MutableStateFlow(UiPlanModeState())
+    val planMode: StateFlow<UiPlanModeState> = _planMode.asStateFlow()
+
+    private val _sessionTodos = MutableStateFlow<List<UiTodoItem>>(emptyList())
+    val sessionTodos: StateFlow<List<UiTodoItem>> = _sessionTodos.asStateFlow()
+
+    private val _sessionGoal = MutableStateFlow<UiGoalState?>(null)
+    val sessionGoal: StateFlow<UiGoalState?> = _sessionGoal.asStateFlow()
+
     private var contextInspectGen = 0
     private var pluginsRefreshGen = 0
+    private var sessionStateGen = 0
 
     private val sessionOpMutex = Mutex()
     private val streamingSessions = LinkedHashSet<String>()
@@ -163,6 +178,8 @@ class RuntimeSessionCoordinator(
     private var currentAssistantMsgId: String? = null
     private val streamTextBuf = StringBuilder()
     private val streamThinkBuf = StringBuilder()
+    private var streamThinkingStartedAtMs: Long = 0L
+    private var streamThinkingFinishedAtMs: Long = 0L
     private val streamImages = mutableListOf<UiImageAttachment>()
     private val streamTools = mutableListOf<UiToolCall>()
     private var streamFlushJob: Job? = null
@@ -373,6 +390,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = null
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamTools.clear()
     }
 
@@ -519,7 +538,9 @@ class RuntimeSessionCoordinator(
                                 commandOrTarget = meta?.commandOrTarget.orEmpty(),
                                 requestedSandboxMode = meta?.requestedSandboxMode,
                                 justification = meta?.justification,
-                                rawInputPreview = meta?.rawInputPreview.orEmpty()
+                                rawInputPreview = meta?.rawInputPreview.orEmpty(),
+                                toolKind = meta?.toolKind,
+                                rawCommand = meta?.rawCommand
                             )
                             pendingPermissionsBySession.getOrPut(ev.sessionId) { ArrayDeque() }.addLast(item)
                             syncPendingDialogs()
@@ -559,17 +580,22 @@ class RuntimeSessionCoordinator(
                         syncPendingDialogs()
                     }
                     is RuntimeCallbackEvent.PromptCompleted -> {
-                        val hadStreamOutput = ev.sessionId == currentStreamSessionId &&
-                            (streamTextBuf.isNotEmpty() || streamThinkBuf.isNotEmpty() || streamTools.isNotEmpty() || streamImages.isNotEmpty())
                         if (ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
                             speedTracker.onTurnCompleted(ev.sessionId)
                         } else {
                             speedTracker.onTurnAborted(ev.sessionId)
                         }
+                        val completedMsgId = if (ev.sessionId == currentStreamSessionId) currentAssistantMsgId else null
+                        val completedText = if (ev.sessionId == currentStreamSessionId) streamTextBuf.toString().trim() else ""
+                        val hadStreamOutput = ev.sessionId == currentStreamSessionId &&
+                            (streamTextBuf.isNotEmpty() || streamThinkBuf.isNotEmpty() || streamTools.isNotEmpty() || streamImages.isNotEmpty())
                         streamingSessions.remove(ev.sessionId)
                         clearPendingForSession(ev.sessionId, cancelOnRuntime = false)
                         if (ev.sessionId == currentStreamSessionId) {
                             finalizeStreamingMessage()
+                        }
+                        if (completedMsgId != null && completedText.isNotEmpty() && ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
+                            _lastCompletedAssistantMessage.value = completedMsgId to completedText
                         }
                         if (ev.sessionId == inFlightFastChatHandoffSessionId) {
                             inFlightFastChatHandoffSessionId = null
@@ -613,6 +639,7 @@ class RuntimeSessionCoordinator(
                             if (ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
                                 refreshContextSpeedSilently(ev.sessionId)
                             }
+                            refreshSessionRuntimeState(ev.sessionId)
                         }
                         refreshSessions()
                     }
@@ -865,6 +892,7 @@ class RuntimeSessionCoordinator(
             _messages.value = emptyList()
             _usageUsed.value = 0L
             _usageSize.value = 0L
+            clearSessionRuntimeState()
             lastSubmittedPromptText = null
         }
         _activeSessionId.value = sid
@@ -992,6 +1020,7 @@ class RuntimeSessionCoordinator(
             detachCurrentStreamBuffers()
             _usageUsed.value = 0L
             _usageSize.value = 0L
+            clearSessionRuntimeState()
             lastSubmittedPromptText = null
         }
         loadSurfaceHistoryIntoChat(
@@ -1074,6 +1103,15 @@ class RuntimeSessionCoordinator(
                     role = turn.role,
                     text = turn.text,
                     thinking = turn.thinking,
+                    images = turn.images.mapIndexed { imgIdx, img ->
+                        UiImageAttachment(
+                            id = "$uniqueId-img-$imgIdx",
+                            mimeType = img.mediaType,
+                            base64Data = "",
+                            displayName = img.name,
+                            attachmentRef = img.refJson
+                        )
+                    },
                     tools = turn.tools.map { tool ->
                         UiToolCall(
                             toolCallId = tool.id,
@@ -1289,6 +1327,136 @@ class RuntimeSessionCoordinator(
                 }
             }
         }
+        refreshSessionRuntimeState(sessionId)
+    }
+
+    private fun clearSessionRuntimeState() {
+        sessionStateGen++
+        _planMode.value = UiPlanModeState(available = _planMode.value.available)
+        _sessionTodos.value = emptyList()
+        _sessionGoal.value = null
+    }
+
+    fun refreshSessionRuntimeState(sessionId: String? = _activeSessionId.value) {
+        if (!isRuntimeUsable()) return
+        val targetSid = sessionId?.takeIf { it.isNotBlank() } ?: _activeSessionId.value
+        val gen = ++sessionStateGen
+        scope.launch {
+            val res = runCatching { runtimeController.getSessionRuntimeStateFromBridge(targetSid) }.getOrNull()
+                ?: return@launch
+            if (gen != sessionStateGen || (targetSid != null && targetSid != _activeSessionId.value)) return@launch
+            applySessionRuntimeStateJson(res)
+        }
+    }
+
+    private fun applySessionRuntimeStateJson(res: JsonObject) {
+        res["planMode"]?.let { elem ->
+            runCatching { elem.jsonObject }.getOrNull()?.let { po ->
+                _planMode.value = UiPlanModeState(
+                    available = po["available"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    active = po["active"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    pending = po["pending"]?.jsonPrimitive?.booleanOrNull
+                )
+            }
+        }
+        res["todos"]?.let { elem ->
+            runCatching { elem.jsonArray }.getOrNull()?.let { arr ->
+                _sessionTodos.value = parseTodoItemsArray(arr)
+            }
+        }
+        val goalElem = res["goal"]
+        _sessionGoal.value = if (goalElem == null || goalElem is kotlinx.serialization.json.JsonNull) {
+            null
+        } else {
+            runCatching { parseGoalObject(goalElem.jsonObject) }.getOrNull()
+        }
+    }
+
+    fun setPlanMode(active: Boolean) {
+        val sid = _activeSessionId.value
+        if (!isRuntimeUsable() || sid.isNullOrBlank()) {
+            banner(t("运行环境连接对话后才可切换计划模式", "Attach an active session before toggling Plan Mode"))
+            return
+        }
+        scope.launch {
+            runCatching { runtimeController.setPlanModeFromBridge(sid, active) }.onSuccess { res ->
+                if (sid != _activeSessionId.value) return@onSuccess
+                val ok = res["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+                if (!ok) {
+                    val msg = res["diagnostic"]?.jsonPrimitive?.contentOrNull
+                        ?: t("当前运行环境不支持计划模式", "Plan Mode is unavailable in this runtime")
+                    banner(msg)
+                    return@onSuccess
+                }
+                val isNowActive = res["active"]?.jsonPrimitive?.booleanOrNull ?: active
+                val pending = res["pending"]?.jsonPrimitive?.booleanOrNull
+                val outcome = res["outcome"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                _planMode.value = UiPlanModeState(available = true, active = isNowActive, pending = pending)
+                when {
+                    outcome == "queued" -> banner(
+                        if (active) t("已预约进入计划模式，将在下一步生效", "Plan Mode queued for the next step")
+                        else t("已预约退出计划模式，将在下一步生效", "Leaving Plan Mode on the next step")
+                    )
+                    isNowActive -> banner(t("已开启计划模式（先探索与设计，批准后再执行）", "Plan Mode ON — explore & plan before editing"))
+                    else -> banner(t("已关闭计划模式", "Plan Mode OFF"))
+                }
+            }.onFailure { err ->
+                banner(t("切换计划模式失败：${err.message}", "Failed to toggle Plan Mode: ${err.message}"))
+            }
+        }
+    }
+
+    fun controlGoal(action: String) {
+        val sid = _activeSessionId.value ?: return
+        if (!isRuntimeUsable()) return
+        scope.launch {
+            runCatching { runtimeController.controlGoalFromBridge(sid, action) }.onSuccess { res ->
+                if (sid != _activeSessionId.value) return@onSuccess
+                val ok = res["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+                if (!ok) {
+                    val diag = res["diagnostic"]?.jsonPrimitive?.contentOrNull
+                    if (!diag.isNullOrBlank()) banner(diag)
+                    return@onSuccess
+                }
+                val goalElem = res["goal"]
+                _sessionGoal.value = if (goalElem == null || goalElem is kotlinx.serialization.json.JsonNull) {
+                    null
+                } else {
+                    runCatching { parseGoalObject(goalElem.jsonObject) }.getOrNull()
+                }
+                when (action.lowercase()) {
+                    "pause" -> banner(t("已暂停当前目标自动续行", "Goal paused"))
+                    "resume" -> banner(t("已恢复当前目标自动续行", "Goal resumed"))
+                    "clear" -> banner(t("已清除当前目标", "Goal cleared"))
+                }
+            }.onFailure { err ->
+                banner(t("更新目标状态失败：${err.message}", "Goal action failed: ${err.message}"))
+            }
+        }
+    }
+
+    private fun parseTodoItemsArray(arr: kotlinx.serialization.json.JsonArray): List<UiTodoItem> =
+        arr.mapNotNull { elem ->
+            val obj = runCatching { elem.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val content = obj["content"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (content.isEmpty()) return@mapNotNull null
+            val status = obj["status"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { "pending" }
+            UiTodoItem(content = content, status = status)
+        }
+
+    private fun parseGoalObject(obj: JsonObject): UiGoalState? {
+        val objective = obj["objective"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (objective.isEmpty()) return null
+        return UiGoalState(
+            id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            revision = obj["revision"]?.jsonPrimitive?.intOrNull ?: 1,
+            objective = objective,
+            phase = obj["phase"]?.jsonPrimitive?.contentOrNull ?: "active",
+            roundsStarted = obj["roundsStarted"]?.jsonPrimitive?.intOrNull ?: 0,
+            maxGoalRounds = obj["maxGoalRounds"]?.jsonPrimitive?.intOrNull ?: 0,
+            activation = obj["activation"]?.jsonPrimitive?.contentOrNull ?: "disarmed",
+            blockedMessage = obj["blockedMessage"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        )
     }
 
     fun inspectActiveContext() {
@@ -1458,31 +1626,23 @@ class RuntimeSessionCoordinator(
             return applyPluginInstallResult(firstAct, trimmed)
         }
 
-        // Try extracting the APK-bundled offline pnpm first (instant, no network required);
-        // fall back to container npm install only for developer builds without bundled env assets.
-        val bundledPnpmRes = environmentCoordinator.ensureBundledPnpmInstalled()
-        val preparedOffline = bundledPnpmRes.getOrDefault(false)
-        if (!preparedOffline) {
-            banner(
-                t(
-                    "正在联网准备插件安装工具 pnpm（约需 1 分钟）…",
-                    "Preparing pnpm over the network (about 1 minute)…"
-                )
+        banner(
+            t(
+                "首次安装外部插件：正在联网准备插件安装工具 pnpm（约需 1 分钟）…",
+                "Installing an external plugin for the first time: preparing pnpm over the network (about 1 minute)…"
             )
-            val pnpmRes = runCatching { installPnpmCore() }
-            val pnpmAct = pnpmRes.getOrNull()
-            if (pnpmRes.isFailure || pnpmAct?.ok != true) {
-                val diagnostic = pnpmAct?.diagnostic ?: pnpmRes.exceptionOrNull()?.message
-                val msg = t(
-                    "准备 pnpm 失败，插件未安装" + (diagnostic?.let { "：$it" } ?: ""),
-                    "Failed to prepare pnpm, plugin was not installed" + (diagnostic?.let { ": $it" } ?: "")
-                )
-                _pluginsError.value = msg
-                banner(msg)
-                return false
-            }
-        } else {
-            banner(t("已从安装包离线释放内置 pnpm，继续安装插件…", "Restored bundled pnpm offline; continuing install…"))
+        )
+        val pnpmRes = runCatching { installPnpmCore() }
+        val pnpmAct = pnpmRes.getOrNull()
+        if (pnpmRes.isFailure || pnpmAct?.ok != true) {
+            val diagnostic = pnpmAct?.diagnostic ?: pnpmRes.exceptionOrNull()?.message
+            val msg = t(
+                "准备 pnpm 失败，插件未安装" + (diagnostic?.let { "：$it" } ?: ""),
+                "Failed to prepare pnpm, plugin was not installed" + (diagnostic?.let { ": $it" } ?: "")
+            )
+            _pluginsError.value = msg
+            banner(msg)
+            return false
         }
         // Refresh plugin snapshot right away so pnpmAvailable flips true even if the retry fails.
         refreshPlugins()
@@ -1572,14 +1732,9 @@ class RuntimeSessionCoordinator(
         if (!_pluginsBusyName.compareAndSet(null, "__pnpm__")) return
         scope.launch {
             _pluginsError.value = null
-            banner(t("正在准备内置 pnpm，请稍候…", "Preparing bundled pnpm…"))
+            banner(t("正在容器内安装 pnpm，请稍候…", "Installing pnpm inside container…"))
             val res = try {
-                val offline = environmentCoordinator.ensureBundledPnpmInstalled(force = true)
-                if (offline.getOrDefault(false)) {
-                    Result.success(PluginActionResult(ok = true, application = "ready", diagnostic = "bundled pnpm restored offline"))
-                } else {
-                    runCatching { installPnpmCore() }
-                }
+                runCatching { installPnpmCore() }
             } finally {
                 _pluginsBusyName.value = null
             }
@@ -1726,6 +1881,7 @@ class RuntimeSessionCoordinator(
                             val text = resultObj?.get("text")?.jsonPrimitive?.contentOrNull
                                 ?: res.toString()
                             appendSystemMessage("/$cmdName · $text")
+                            refreshSessionRuntimeState(sid)
                         }
                     }.onFailure {
                         if (sid == _activeSessionId.value) {
@@ -1796,6 +1952,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = assistantId
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamImages.clear()
         streamTools.clear()
         streamFlushJob?.cancel()
@@ -1864,7 +2022,46 @@ class RuntimeSessionCoordinator(
         val lastUserIdx = before.indexOfLast { it.role == "user" }
         // Resend the pictures still shown on the retried bubble. Without them a retry/regenerate of an
         // image prompt sent only "请分析这张图片" and the model answered without ever seeing the image.
-        val images = before.getOrNull(lastUserIdx)?.images.orEmpty().filter { it.base64Data.isNotBlank() }
+        val shown = before.getOrNull(lastUserIdx)?.images.orEmpty()
+        if (shown.any { it.base64Data.isBlank() && it.attachmentRef != null }) {
+            // Pictures restored from history carry only DSH's attachment reference: read their bytes first.
+            val sid = _activeSessionId.value
+            scope.launch {
+                // scope is Main.immediate; the read and the base64 (up to 4 MiB per picture) run on Default.
+                val loaded = fillHistoryImageData(shown) { loadAttachmentImage(it) }
+                if (_activeSessionId.value != sid || _streaming.value || _sessionBusy.value || _messages.value !== before) {
+                    return@launch
+                }
+                val missing = loaded.count { it == null }
+                if (missing > 0) {
+                    banner(
+                        t(
+                            "有 $missing 张历史图片读取失败，已取消重新生成。",
+                            "Could not read $missing picture(s) from history, so regenerate was cancelled."
+                        )
+                    )
+                    return@launch
+                }
+                resendLastPrompt(last, before, lastUserIdx, loaded.filterNotNull())
+            }
+            return
+        }
+        resendLastPrompt(last, before, lastUserIdx, shown.filter { it.base64Data.isNotBlank() })
+    }
+
+    /**
+     * Bytes of a picture restored from session history, read through the session bridge; null on failure,
+     * including the 10 s service-bind timeout (otherwise it would surface as a silent cancellation).
+     */
+    suspend fun loadAttachmentImage(refJson: String): ByteArray? =
+        nullOnFailure { runtimeController.readAttachmentImageFromBridge(refJson) }
+
+    private fun resendLastPrompt(
+        last: String,
+        before: List<UiChatMessage>,
+        lastUserIdx: Int,
+        images: List<UiImageAttachment>
+    ) {
         _interruptedTurnBanner.value = null
         if (lastUserIdx >= 0) {
             val head = before.subList(0, lastUserIdx + 1)
@@ -1921,6 +2118,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = assistantId
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamTools.clear()
         streamFlushJob?.cancel()
         streamFlushJob = null
@@ -1977,6 +2176,9 @@ class RuntimeSessionCoordinator(
                     override fun onTextDelta(chunk: String) {
                         scope.launch(Dispatchers.Main.immediate) {
                             if (currentAssistantMsgId == assistantId) {
+                                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                                }
                                 streamTextBuf.append(chunk)
                                 scheduleStreamingAssistantSync()
                             }
@@ -1986,6 +2188,9 @@ class RuntimeSessionCoordinator(
                     override fun onReasoningDelta(chunk: String) {
                         scope.launch(Dispatchers.Main.immediate) {
                             if (currentAssistantMsgId == assistantId) {
+                                if (streamThinkingStartedAtMs == 0L && chunk.isNotEmpty()) {
+                                    streamThinkingStartedAtMs = System.currentTimeMillis()
+                                }
                                 streamThinkBuf.append(chunk)
                                 scheduleStreamingAssistantSync()
                             }
@@ -2207,22 +2412,28 @@ class RuntimeSessionCoordinator(
         val u = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return
         val type = u["type"]?.jsonPrimitive?.contentOrNull
         val effectiveSid = sessionId.ifBlank { activeSid.orEmpty() }
-        // Record tool_call metadata & generation speed timing for EVERY session (including background chats)
+        // Track streaming generation speed (tokens/s & TTFT) across active and background sessions.
         when (type) {
             "agent_message_chunk", "agent_thought_chunk" -> {
                 if (effectiveSid.isNotEmpty()) speedTracker.onModelOutputChunk(effectiveSid)
             }
             "tool_call" -> {
                 if (effectiveSid.isNotEmpty()) speedTracker.onToolCallStarted(effectiveSid)
-                val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val title = u["title"]?.jsonPrimitive?.contentOrNull
-                permissionApprovalStore.recordToolCall(
-                    sessionId = effectiveSid,
-                    toolCallId = id,
-                    title = title,
-                    rawInput = u["rawInput"]
-                )
             }
+        }
+        // Record tool_call metadata for EVERY session (including background chats) so any subsequent
+        // ACP session/request_permission (which only carries toolCallId) resolves its real tool name & args.
+        if (type == "tool_call") {
+            val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val title = u["title"]?.jsonPrimitive?.contentOrNull
+            val kind = u["kind"]?.jsonPrimitive?.contentOrNull
+            permissionApprovalStore.recordToolCall(
+                sessionId = effectiveSid,
+                toolCallId = id,
+                title = title,
+                rawInput = u["rawInput"],
+                toolKind = kind
+            )
         }
         if (sessionId.isNotEmpty() && activeSid != null && sessionId != activeSid) {
             return
@@ -2235,6 +2446,8 @@ class RuntimeSessionCoordinator(
             currentAssistantMsgId = assistantId
             streamTextBuf.clear()
             streamThinkBuf.clear()
+            streamThinkingStartedAtMs = 0L
+            streamThinkingFinishedAtMs = 0L
             streamImages.clear()
             streamTools.clear()
             streamFlushJob?.cancel()
@@ -2245,6 +2458,9 @@ class RuntimeSessionCoordinator(
         }
         when (type) {
             "agent_message_chunk" -> {
+                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                }
                 val imgB64 = u["imageBase64"]?.jsonPrimitive?.contentOrNull
                 val imgMime = u["imageMimeType"]?.jsonPrimitive?.contentOrNull
                 if (!imgB64.isNullOrBlank() && !imgMime.isNullOrBlank()) {
@@ -2262,16 +2478,44 @@ class RuntimeSessionCoordinator(
                 }
             }
             "agent_thought_chunk" -> {
-                streamThinkBuf.append(u["text"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                val chunkText = u["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (streamThinkingStartedAtMs == 0L && chunkText.isNotEmpty()) {
+                    streamThinkingStartedAtMs = System.currentTimeMillis()
+                }
+                streamThinkBuf.append(chunkText)
                 scheduleStreamingAssistantSync()
             }
             "tool_call" -> {
+                if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+                    streamThinkingFinishedAtMs = System.currentTimeMillis()
+                }
                 val id = u["toolCallId"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val title = u["title"]?.jsonPrimitive?.contentOrNull ?: "tool"
+                val kind = u["kind"]?.jsonPrimitive?.contentOrNull
                 val status = u["status"]?.jsonPrimitive?.contentOrNull ?: "running"
+                // Live todo_write streaming interception: update DshnTaskRail checklist immediately!
+                if (title.equals("todo_write", ignoreCase = true)) {
+                    runCatching { u["rawInput"]?.jsonObject?.get("todos")?.jsonArray }
+                        .getOrNull()
+                        ?.let { arr -> _sessionTodos.value = parseTodoItemsArray(arr) }
+                }
+                if (title.equals("create_goal", ignoreCase = true) ||
+                    title.equals("update_goal", ignoreCase = true) ||
+                    title.equals("exit_plan_mode", ignoreCase = true)
+                ) {
+                    refreshSessionRuntimeState(activeSid)
+                }
                 val rawIn = u["rawInput"]?.let { summarizeJson(it) }.orEmpty()
                 val idx = streamTools.indexOfFirst { it.toolCallId == id }
-                val tc = UiToolCall(id, title, status, inputSummary = rawIn)
+                val startedAt = if (idx >= 0 && streamTools[idx].startedAtMs > 0L) streamTools[idx].startedAtMs else System.currentTimeMillis()
+                val tc = UiToolCall(
+                    toolCallId = id,
+                    title = title,
+                    status = status,
+                    inputSummary = rawIn,
+                    kind = kind,
+                    startedAtMs = startedAt
+                )
                 if (idx >= 0) streamTools[idx] = tc else streamTools.add(tc)
                 flushStreamingAssistantMessageNow()
             }
@@ -2282,6 +2526,8 @@ class RuntimeSessionCoordinator(
                 val contentStr = extractedText?.let { clipToolSummary(it) }
                     ?: u["content"]?.let { summarizeJson(it) }.orEmpty()
                 val unknown = contentStr.contains("TOOL_OUTCOME_UNKNOWN")
+                val terminal = status.equals("completed", true) || status.equals("failed", true) || status.equals("error", true)
+                val now = if (terminal) System.currentTimeMillis() else 0L
                 val idx = streamTools.indexOfFirst { it.toolCallId == id }
                 if (idx >= 0) {
                     val prev = streamTools[idx]
@@ -2289,7 +2535,8 @@ class RuntimeSessionCoordinator(
                         status = status.ifEmpty { prev.status },
                         outputSummary = if (contentStr.isNotEmpty()) contentStr else prev.outputSummary,
                         isError = status == "failed" || status == "error" || prev.isError,
-                        outcomeUnknown = prev.outcomeUnknown || unknown
+                        outcomeUnknown = prev.outcomeUnknown || unknown,
+                        finishedAtMs = if (prev.finishedAtMs > 0L) prev.finishedAtMs else now
                     )
                 } else {
                     streamTools.add(
@@ -2299,7 +2546,8 @@ class RuntimeSessionCoordinator(
                             status = status,
                             outputSummary = contentStr,
                             isError = status == "failed",
-                            outcomeUnknown = unknown
+                            outcomeUnknown = unknown,
+                            finishedAtMs = now
                         )
                     )
                 }
@@ -2364,7 +2612,9 @@ class RuntimeSessionCoordinator(
             thinking = streamThinkBuf.toString(),
             images = streamImages.toList(),
             tools = streamTools.toList(),
-            isStreaming = true
+            isStreaming = true,
+            thinkingStartedAtMs = streamThinkingStartedAtMs,
+            thinkingFinishedAtMs = streamThinkingFinishedAtMs
         )
         _messages.value = _messages.value.map { if (it.id == msgId) updated else it }
     }
@@ -2372,6 +2622,10 @@ class RuntimeSessionCoordinator(
     private fun finalizeStreamingMessage() {
         streamFlushJob?.cancel()
         streamFlushJob = null
+        if (streamThinkingStartedAtMs > 0L && streamThinkingFinishedAtMs == 0L) {
+            streamThinkingFinishedAtMs = System.currentTimeMillis()
+            streamFlushDirty = true
+        }
         if (streamFlushDirty && currentAssistantMsgId != null) {
             streamFlushDirty = false
             syncStreamingAssistantMessage()
@@ -2382,6 +2636,8 @@ class RuntimeSessionCoordinator(
         currentAssistantMsgId = null
         streamTextBuf.clear()
         streamThinkBuf.clear()
+        streamThinkingStartedAtMs = 0L
+        streamThinkingFinishedAtMs = 0L
         streamImages.clear()
         streamTools.clear()
         if (msgId != null) {

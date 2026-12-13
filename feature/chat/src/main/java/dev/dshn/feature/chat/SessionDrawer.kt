@@ -1,5 +1,8 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +39,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,7 +47,10 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,8 +59,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,10 +72,21 @@ import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.core.ui.BrandMark
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusDot
 import dev.dshn.core.ui.StatusPill
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnSessionSkeletonList
+import dev.dshn.core.ui.components.DshnStaggeredMenuItem
+import dev.dshn.core.ui.components.DshnStatusDot
+import dev.dshn.core.ui.motion.DshnHaptics
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -148,24 +167,31 @@ internal fun SessionDrawer(
                 modifier = Modifier.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val newChatInteraction = remember { MutableInteractionSource() }
                 FilledTonalButton(
                     onClick = onNewChat,
                     enabled = !sessionBusy,
+                    interactionSource = newChatInteraction,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
+                        .pressFeedback(newChatInteraction, DshnMotion.PressScaleLarge)
                         .testTag("drawer_new_chat_button"),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = DshnShape.M
                 ) {
                     Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(tr("新对话", "New chat"))
                 }
                 Spacer(Modifier.width(6.dp))
+                val dirBtnInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onNewChatInDir,
                     enabled = !sessionBusy,
-                    modifier = Modifier.testTag("drawer_new_chat_dir_button")
+                    interactionSource = dirBtnInteraction,
+                    modifier = Modifier
+                        .pressFeedback(dirBtnInteraction, DshnMotion.PressScale)
+                        .testTag("drawer_new_chat_dir_button")
                 ) {
                     Icon(Icons.Rounded.CreateNewFolder, contentDescription = tr("在指定目录新建", "New chat in folder"))
                 }
@@ -175,7 +201,7 @@ internal fun SessionDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(14.dp),
+                shape = DshnShape.M,
                 color = semantic.subtleBg
             ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -208,24 +234,24 @@ internal fun SessionDrawer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
+                    DshnFilterChip(
                         selected = !showArchived,
                         onClick = { showArchived = false },
-                        label = { Text(tr("对话 (${activeSessions.size})", "Chats (${activeSessions.size})")) },
+                        label = tr("对话 (${activeSessions.size})", "Chats (${activeSessions.size})"),
                         modifier = Modifier.testTag("drawer_filter_active")
                     )
-                    FilterChip(
+                    DshnFilterChip(
                         selected = showArchived,
                         onClick = { showArchived = true },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(tr("已归档 (${archivedSessions.size})", "Archived (${archivedSessions.size})")) },
+                        leadingIcon = Icons.Rounded.Archive,
+                        label = tr("已归档 (${archivedSessions.size})", "Archived (${archivedSessions.size})"),
                         modifier = Modifier.testTag("drawer_filter_archived")
                     )
                 }
             }
 
+            val drawerTiming = currentMotionTiming()
+            val drawerView = LocalView.current
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -233,10 +259,8 @@ internal fun SessionDrawer(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
                 if (loading && sessions.isEmpty()) {
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
+                    item(key = "sessions_skeleton") {
+                        DshnSessionSkeletonList(count = 4)
                     }
                 }
                 if (filtered.isEmpty() && !loading) {
@@ -266,21 +290,71 @@ internal fun SessionDrawer(
                             modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp)
                         )
                     }
-                    itemsIndexed(items, key = { _, s -> s.id }) { _, item ->
+                    itemsIndexed(items, key = { _, s -> s.id }, contentType = { _, _ -> "session" }) { _, item ->
                         val isArchived = item.id in archivedIds
-                        SessionRow(
-                            item = item,
-                            isActive = item.id == activeId,
-                            isArchived = isArchived,
-                            activeTitle = activeTitle,
-                            enabled = !sessionBusy,
-                            awaitingInput = item.id in sessionsAwaitingInput,
-                            onOpen = { onOpenSession(item) },
-                            onCopyId = { vm.copyToClipboard("session id", item.id) },
-                            onClose = { vm.closeSession(item.id) },
-                            onToggleArchive = { vm.setSessionArchived(item.id, !isArchived) },
-                            onDelete = { pendingDelete = item }
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                if (value == SwipeToDismissBoxValue.EndToStart) {
+                                    DshnHaptics.confirm(drawerView)
+                                    vm.setSessionArchived(item.id, !isArchived)
+                                }
+                                false
+                            }
                         )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = !sessionBusy,
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = null,
+                                placementSpec = drawerTiming.spring(DshnMotion.Gentle),
+                                fadeOutSpec = null
+                            ),
+                            backgroundContent = {
+                                val bgColor = if (isArchived) semantic.successContainer else semantic.warningContainer
+                                val fgColor = if (isArchived) semantic.onSuccessContainer else semantic.onWarningContainer
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
+                                        .clip(DshnShape.M)
+                                        .background(bgColor)
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                            contentDescription = null,
+                                            tint = fgColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (isArchived) tr("移出归档", "Unarchive") else tr("归档", "Archive"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = fgColor
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            SessionRow(
+                                item = item,
+                                isActive = item.id == activeId,
+                                isArchived = isArchived,
+                                activeTitle = activeTitle,
+                                enabled = !sessionBusy,
+                                awaitingInput = item.id in sessionsAwaitingInput,
+                                onOpen = { onOpenSession(item) },
+                                onCopyId = { vm.copyToClipboard("session id", item.id) },
+                                onClose = { vm.closeSession(item.id) },
+                                onToggleArchive = { vm.setSessionArchived(item.id, !isArchived) },
+                                onDelete = { pendingDelete = item }
+                            )
+                        }
                     }
                 }
             }
@@ -295,7 +369,7 @@ internal fun SessionDrawer(
                     onClick = onOpenPlugins,
                     colors = itemColors,
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("drawer_nav_plugins")
                 )
                 NavigationDrawerItem(
@@ -305,7 +379,7 @@ internal fun SessionDrawer(
                     onClick = onOpenTerminal,
                     colors = itemColors,
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("drawer_nav_terminal")
                 )
                 NavigationDrawerItem(
@@ -318,7 +392,7 @@ internal fun SessionDrawer(
                     onClick = onOpenDeviceBridge,
                     colors = itemColors,
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("drawer_nav_bridge")
                 )
                 NavigationDrawerItem(
@@ -328,16 +402,22 @@ internal fun SessionDrawer(
                     onClick = onOpenSettings,
                     colors = itemColors,
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("drawer_nav_settings")
                 )
-                val (stateText, tone) = runtimeStateLabel(runtimeStatus.state)
+                val (stateText, _) = runtimeStateLabel(runtimeStatus.state)
+                val runtimeDotState = when (runtimeStatus.state) {
+                    RuntimeLifecycleState.HEALTHY, RuntimeLifecycleState.DEGRADED -> AgentDotState.Ready
+                    RuntimeLifecycleState.STARTING, RuntimeLifecycleState.STOPPING -> AgentDotState.Booting
+                    RuntimeLifecycleState.ERROR -> AgentDotState.Error
+                    RuntimeLifecycleState.STOPPED -> AgentDotState.Idle
+                }
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusDot(tone, size = 7.dp, pulsing = runtimeStatus.state == RuntimeLifecycleState.STARTING)
-                    Spacer(Modifier.width(8.dp))
+                    DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         buildString {
                             append(tr("运行环境：", "Runtime: "))
@@ -417,12 +497,17 @@ private fun SessionRow(
     val title = item.title?.takeIf { it.isNotBlank() }
         ?: if (isActive) activeTitle else null
         ?: if (item.createdAt > 0) tr("对话 ", "Chat ") + timeFmt.format(Date(item.createdAt)) else tr("未命名对话", "Untitled chat")
+    val semantic = LocalDshnColors.current
+    val rowInteraction = remember { MutableInteractionSource() }
     Surface(
         onClick = onOpen,
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        interactionSource = rowInteraction,
+        shape = DshnShape.M,
         color = if (isActive) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressFeedback(rowInteraction, DshnMotion.PressScaleLarge)
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -477,46 +562,66 @@ private fun SessionRow(
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = tr("更多", "More"), modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (isArchived) tr("取消归档", "Unarchive") else tr("归档对话", "Archive chat")) },
-                        leadingIcon = {
-                            Icon(
-                                if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = { menu = false; onToggleArchive() }
-                    )
-                    if (item.live) {
-                        DropdownMenuItem(
-                            text = { Text(tr("关闭对话（释放资源）", "Close session (free resources)")) },
-                            leadingIcon = { Icon(Icons.Rounded.Cancel, contentDescription = null) },
-                            onClick = { menu = false; onClose() }
-                        )
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = DshnShape.M,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, semantic.cardBorder)
+                ) {
+                    DshnAnchoredMenuReveal(pivotX = 1f, pivotY = 0f) {
+                        Column {
+                            var menuIdx = 0
+                            DshnStaggeredMenuItem(index = menuIdx++) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isArchived) tr("取消归档", "Unarchive") else tr("归档对话", "Archive chat")) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = { menu = false; onToggleArchive() }
+                                )
+                            }
+                            if (item.live) {
+                                DshnStaggeredMenuItem(index = menuIdx++) {
+                                    DropdownMenuItem(
+                                        text = { Text(tr("关闭对话（释放资源）", "Close session (free resources)")) },
+                                        leadingIcon = { Icon(Icons.Rounded.Cancel, contentDescription = null) },
+                                        onClick = { menu = false; onClose() }
+                                    )
+                                }
+                            }
+                            DshnStaggeredMenuItem(index = menuIdx++) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("复制对话 ID", "Copy session ID")) },
+                                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                    onClick = { menu = false; onCopyId() }
+                                )
+                            }
+                            HorizontalDivider(color = semantic.cardBorder)
+                            DshnStaggeredMenuItem(index = menuIdx) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            tr("删除对话", "Delete chat"),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = { menu = false; onDelete() }
+                                )
+                            }
+                        }
                     }
-                    DropdownMenuItem(
-                        text = { Text(tr("复制对话 ID", "Copy session ID")) },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                        onClick = { menu = false; onCopyId() }
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                tr("删除对话", "Delete chat"),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = { menu = false; onDelete() }
-                    )
                 }
             }
         }

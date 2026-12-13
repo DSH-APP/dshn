@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -25,7 +24,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,15 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.runtime.DeepSeekAccountSignInPhase
 import dev.dshn.core.ui.ApiKeyField
 import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.DEEPSEEK_API_KEYS_URL
-import dev.dshn.core.ui.DshnHeroCard
-import dev.dshn.core.ui.DshnIconWell
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.LocalIsZh
@@ -63,6 +58,7 @@ import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.openUrl
 import dev.dshn.core.ui.tr
+import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,86 +88,8 @@ fun ModelSettingsScreen(
         vm.onModelSettingsEntered(isZh = isZh)
     }
 
-    val semantic = LocalDshnColors.current
-    val enabledThirdPartyCount = remember(settings.thirdPartyProviders) {
-        settings.thirdPartyProviders.count { it.enabled && it.enabledModels().isNotEmpty() }
-    }
-    val hasAnyCred = accountState.signedIn || hasApiKey || enabledThirdPartyCount > 0
-
-    SecondaryScaffold(
-        title = tr("模型与 API Key", "Model & API key"),
-        subtitle = tr("DeepSeek 官方账号 · API Key · 第三方通道", "DeepSeek account · API key · 3rd-party"),
-        onBack = onBack,
-        actions = {
-            if (hasApiKey) {
-                TextButton(onClick = { vm.openModelTesterForOfficial() }) {
-                    Text(tr("测试配置", "Test"))
-                }
-            }
-        }
-    ) { inner ->
+    SecondaryScaffold(title = tr("模型与 API Key", "Model & API key"), onBack = onBack) { inner ->
         SettingsList(inner) {
-            // 0. Active Credentials Overview Hero Card (Stitch model-settings)
-            item {
-                DshnHeroCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DshnIconWell(
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = if (hasAnyCred) semantic.success else MaterialTheme.colorScheme.primary,
-                            size = 42.dp,
-                            cornerRadius = 13.dp,
-                            iconSize = 21.dp
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = when {
-                                    accountState.signedIn -> tr("DeepSeek 官方账号已就绪", "DeepSeek account ready")
-                                    hasApiKey -> tr("DeepSeek 官方 API Key 已就绪", "Official API key ready")
-                                    enabledThirdPartyCount > 0 -> tr("第三方 OpenAI 通道已就绪", "Third-party provider ready")
-                                    else -> tr("尚未配置模型凭证", "No model credentials yet")
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = tr(
-                                    "可独立配置官方账号、API Key 与第三方服务商，对话顶部随时切换模型",
-                                    "Configure account, API key, and 3rd-party providers independently"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.7f))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StatusPill(
-                            text = if (accountState.signedIn) tr("官方账号: 已登录", "Account: On") else tr("官方账号: 未登录", "Account: Off"),
-                            tone = if (accountState.signedIn) PillTone.SUCCESS else PillTone.NEUTRAL,
-                            showDot = true
-                        )
-                        StatusPill(
-                            text = if (hasApiKey) tr("官方 Key: 已配置", "API Key: Set") else tr("官方 Key: 未设置", "API Key: None"),
-                            tone = if (hasApiKey) PillTone.SUCCESS else PillTone.NEUTRAL,
-                            showDot = true
-                        )
-                        if (settings.thirdPartyProviders.isNotEmpty()) {
-                            StatusPill(
-                                text = tr("第三方: ${settings.thirdPartyProviders.size} 个", "3rd-party: ${settings.thirdPartyProviders.size}"),
-                                tone = if (enabledThirdPartyCount > 0) PillTone.INFO else PillTone.NEUTRAL
-                            )
-                        }
-                    }
-                }
-            }
-
             // 1. DeepSeek Official Open Platform Account Login
             item {
                 val accountTone = when {
@@ -427,7 +345,7 @@ fun ModelSettingsScreen(
                             label = { Text(tr("官方 API 地址（DEEPSEEK_BASE_URL）", "Official API base URL (DEEPSEEK_BASE_URL)")) },
                             placeholder = { Text("https://api.deepseek.com") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -435,7 +353,7 @@ fun ModelSettingsScreen(
                             onValueChange = { searchUrl = it },
                             label = { Text(tr("搜索网关地址（可选）", "Search gateway URL (optional)")) },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = DshnShape.M,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(tr("联网搜索方式", "Web search provider"), style = MaterialTheme.typography.labelLarge)
@@ -480,8 +398,8 @@ fun ModelSettingsScreen(
     if (modelTestState.open) {
         ModelConfigTestDialog(
             state = modelTestState,
-            onUpdateOptions = { modelId, tools, vision ->
-                vm.updateModelTestOptions(modelId, tools, vision)
+            onUpdateOptions = { modelId, tools, vision, audio ->
+                vm.updateModelTestOptions(modelId, tools, vision, audio)
             },
             onRunTest = { vm.runCurrentModelTest() },
             onApplySuggestedPatch = { vm.applyModelTestSuggestedPatch() },

@@ -3,9 +3,9 @@
 **English** | [简体中文](README.zh.md)
 
 > **Run the full DeepSeek Harness (`@deepseek-ai/dsh`) coding & chat agent natively on Android.**  
-> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.5`** (`dev.dshn.app` · bundled **`DSH 0.2.2-rc.5`** + **`pnpm 10.34.9`**)
+> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.6`** (`dev.dshn.app` · bundled **`DSH 0.3.0-rc.1`** + **`pnpm 10.34.9`**)
 
-DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh), powered by an AArch64 **Rust native core (`libdshn_core.so`)** and **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)**. Built for **Android 11–17 (`arm64-v8a`)**, it requires **no Root by default, no Termux, and no PC setup** — the APK bundles a complete offline Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim `DSH 0.2.2-rc.5` runtime while keeping all functional integrations **outside upstream DSH source** (standard ACP, insert-only `--patch` plugins, and MCP).
+DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh), powered by an AArch64 **Rust native core (`libdshn_core.so`)** and **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)**. Built for **Android 11–17 (`arm64-v8a`)**, it requires **no Root by default, no Termux, and no PC setup** — the APK bundles a complete offline Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim `DSH 0.3.0-rc.1` runtime with **Plan Mode**, **live `DshnTaskRail` todo checklist & `/goal` controls**, **DeepSeek Cloud / Android voice input & read-aloud**, **historical image display**, **60/120Hz motion UI**, and **Android native DNS bridge & live network/VPN sync**, while keeping all functional integrations **outside upstream DSH source** (standard ACP, insert-only `--patch` plugins, and MCP).
 
 ---
 

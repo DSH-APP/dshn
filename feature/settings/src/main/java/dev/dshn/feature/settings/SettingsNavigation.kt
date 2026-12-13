@@ -7,6 +7,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.navigation
+import dev.dshn.core.ui.catalog.MotionCatalogScreen
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -35,6 +36,10 @@ data object SettingsDiagnosticsRoute
 
 @Serializable
 data object AboutRoute
+
+/** Developer page listing the motion library (UI standard batch 1), opened from Logs & diagnostics. */
+@Serializable
+data object MotionCatalogRoute
 
 fun NavGraphBuilder.settingsGraph(
     navController: NavController,
@@ -133,7 +138,15 @@ fun NavGraphBuilder.settingsGraph(
                 viewModelStoreOwner = graphOwner,
                 factory = envDiagFactory
             )
-            DiagnosticsScreen(vm = vm, onBack = onBack)
+            DiagnosticsScreen(
+                vm = vm,
+                onBack = onBack,
+                onOpenMotionCatalog = { navController.navigate(MotionCatalogRoute) { launchSingleTop = true } }
+            )
+        }
+
+        composable<MotionCatalogRoute> {
+            MotionCatalogScreen(onBack = onBack)
         }
 
         composable<AboutRoute> { entry ->

@@ -18,6 +18,7 @@ interface IRuntimeService {
     String setConfigOption(String sessionId, String configId, String value);
     String listSessionsFromBridge();
     String readSessionSurfaceFromBridge(String sessionId);
+    String readAttachmentImageFromBridge(String refJson);
     String deleteSessionFromBridge(String sessionId);
     String listCommandsFromBridge(String sessionId);
     String executeCommandFromBridge(String sessionId, String line);
@@ -28,6 +29,12 @@ interface IRuntimeService {
     String removePluginFromBridge(String name);
     String installPnpmFromBridge();
     String syncProvidersFromBridge(String providersJson);
+    String getSpeechStatusFromBridge();
+    String transcribeSpeechFromBridge(String wavContainerPath, String language);
+    String synthesizeSpeechFromBridge(String text, String voice, String outContainerPath);
+    String getSessionRuntimeStateFromBridge(String sessionId);
+    String setPlanModeFromBridge(String sessionId, boolean active);
+    String controlGoalFromBridge(String sessionId, String action);
 
     void sendPrompt(String requestId, String sessionId, String text);
     void sendPromptBlocks(String requestId, String sessionId, String blocksPayload);

@@ -106,6 +106,10 @@ class RuntimeService : Service(), RuntimeEventSink {
             supervisor.readSurfaceFromBridge(sessionId.orEmpty())
         }
 
+        override fun readAttachmentImageFromBridge(refJson: String?): String = runBinderRpc {
+            supervisor.readAttachmentImageFromBridge(refJson.orEmpty())
+        }
+
         override fun deleteSessionFromBridge(sessionId: String?): String = runBinderRpc {
             supervisor.deleteSessionFromBridge(sessionId.orEmpty())
         }
@@ -152,6 +156,36 @@ class RuntimeService : Service(), RuntimeEventSink {
         override fun syncProvidersFromBridge(providersJson: String?): String =
             runBinderRpc {
                 supervisor.syncProvidersFromBridge(providersJson.orEmpty().ifBlank { "{}" })
+            }
+
+        override fun getSpeechStatusFromBridge(): String =
+            runBinderRpc {
+                supervisor.getSpeechStatusFromBridge()
+            }
+
+        override fun transcribeSpeechFromBridge(wavContainerPath: String?, language: String?): String =
+            runBinderRpc {
+                supervisor.transcribeSpeechFromBridge(wavContainerPath.orEmpty(), language.orEmpty().ifBlank { "auto" })
+            }
+
+        override fun synthesizeSpeechFromBridge(text: String?, voice: String?, outContainerPath: String?): String =
+            runBinderRpc {
+                supervisor.synthesizeSpeechFromBridge(text.orEmpty(), voice.orEmpty(), outContainerPath.orEmpty())
+            }
+
+        override fun getSessionRuntimeStateFromBridge(sessionId: String?): String =
+            runBinderRpc {
+                supervisor.getSessionRuntimeStateFromBridge(sessionId)
+            }
+
+        override fun setPlanModeFromBridge(sessionId: String?, active: Boolean): String =
+            runBinderRpc {
+                supervisor.setPlanModeFromBridge(sessionId.orEmpty(), active)
+            }
+
+        override fun controlGoalFromBridge(sessionId: String?, action: String?): String =
+            runBinderRpc {
+                supervisor.controlGoalFromBridge(sessionId.orEmpty(), action.orEmpty())
             }
 
         override fun sendPrompt(requestId: String?, sessionId: String?, text: String?) {
@@ -205,6 +239,7 @@ class RuntimeService : Service(), RuntimeEventSink {
     override fun onDestroy() {
         callbacks.kill()
         runBlocking { supervisor.stop() }
+        supervisor.shutdown()
         serviceScope.cancel()
         super.onDestroy()
     }

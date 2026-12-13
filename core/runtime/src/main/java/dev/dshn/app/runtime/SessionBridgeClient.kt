@@ -245,6 +245,9 @@ class SessionBridgeClient(
     suspend fun readSurfaceJson(sessionId: String): JsonObject =
         call("sessions.surface", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 30_000)
 
+    suspend fun readAttachmentImageJson(ref: JsonObject): JsonObject =
+        call("attachments.image", buildJsonObject { put("ref", ref) }, timeoutMs = 30_000)
+
     suspend fun deleteSession(sessionId: String): JsonObject =
         call("sessions.delete", buildJsonObject { put("sessionId", sessionId) }, timeoutMs = 15_000)
 
@@ -308,6 +311,59 @@ class SessionBridgeClient(
             timeoutMs = 15_000
         )
     }
+
+    suspend fun speechStatusJson(): JsonObject =
+        call("speech.status", buildJsonObject {}, timeoutMs = 10_000)
+
+    suspend fun speechTranscribeJson(wavContainerPath: String, language: String = "auto"): JsonObject =
+        call(
+            "speech.transcribe",
+            buildJsonObject {
+                put("wavPath", wavContainerPath)
+                put("language", language.ifBlank { "auto" })
+            },
+            timeoutMs = 50_000
+        )
+
+    suspend fun speechSynthesizeJson(text: String, voice: String, outContainerPath: String): JsonObject =
+        call(
+            "speech.synthesize",
+            buildJsonObject {
+                put("text", text)
+                if (voice.isNotBlank()) put("voice", voice)
+                put("outPath", outContainerPath)
+            },
+            timeoutMs = 65_000
+        )
+
+    suspend fun sessionStateJson(sessionId: String?): JsonObject =
+        call(
+            "session.state",
+            buildJsonObject {
+                if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+            },
+            timeoutMs = 10_000
+        )
+
+    suspend fun setPlanModeJson(sessionId: String, active: Boolean): JsonObject =
+        call(
+            "plan.set",
+            buildJsonObject {
+                put("sessionId", sessionId)
+                put("active", active)
+            },
+            timeoutMs = 10_000
+        )
+
+    suspend fun controlGoalJson(sessionId: String, action: String): JsonObject =
+        call(
+            "goal.control",
+            buildJsonObject {
+                put("sessionId", sessionId)
+                put("action", action)
+            },
+            timeoutMs = 10_000
+        )
 
     suspend fun call(
         method: String,

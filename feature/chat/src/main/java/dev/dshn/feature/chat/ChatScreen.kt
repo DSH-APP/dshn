@@ -1,12 +1,16 @@
 package dev.dshn.feature.chat
 
 import android.content.ActivityNotFoundException
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.AsrEngine
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.ImageAttachmentProcessor
 import dev.dshn.app.runtime.RuntimeLifecycleState
@@ -57,6 +63,8 @@ import dev.dshn.core.ui.ConfirmDialog
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
+import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.launch
 import java.io.File
@@ -95,6 +103,7 @@ fun ChatScreen(
     val interruptedBanner by vm.interruptedTurnBanner.collectAsStateWithLifecycle()
     val sessions by vm.sessions.collectAsStateWithLifecycle()
     val sessionsAwaitingInput by vm.sessionsAwaitingInput.collectAsStateWithLifecycle()
+    val pendingPermission by vm.pendingPermission.collectAsStateWithLifecycle()
     val activeSessionApprovals by vm.activeSessionApprovals.collectAsStateWithLifecycle()
     val envManifest by vm.envManifest.collectAsStateWithLifecycle()
     val envInstall by vm.envInstallProgress.collectAsStateWithLifecycle()
@@ -104,6 +113,11 @@ fun ChatScreen(
     val attachingImage by vm.attachingImage.collectAsStateWithLifecycle()
     val pendingFiles by vm.pendingFiles.collectAsStateWithLifecycle()
     val attachingFile by vm.attachingFile.collectAsStateWithLifecycle()
+    val voiceState by vm.voiceState.collectAsStateWithLifecycle()
+    val planMode by vm.planMode.collectAsStateWithLifecycle()
+    val sessionTodos by vm.sessionTodos.collectAsStateWithLifecycle()
+    val sessionGoal by vm.sessionGoal.collectAsStateWithLifecycle()
+    val lastCompletedAssistant by vm.lastCompletedAssistantMessage.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val isZh = LocalIsZh.current
@@ -115,7 +129,8 @@ fun ChatScreen(
     var showDirDialog by remember { mutableStateOf(false) }
     var pendingEditDraft by remember { mutableStateOf<String?>(null) }
     var scrollToBottomNonce by remember { mutableIntStateOf(0) }
-    var showAttachSheet by remember { mutableStateOf(false) }
+    var pendingVoiceAction by remember { mutableStateOf<String?>(null) }
+    var lastAutoReadMsgId by remember { mutableStateOf<String?>(null) }
     // Saveable: the camera app often runs while our activity is recreated, and the photo must still attach.
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -192,6 +207,54 @@ fun ChatScreen(
         }
     }
 
+    val recordAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingVoiceAction
+        pendingVoiceAction = null
+        if (granted) {
+            if (action == "system") {
+                vm.startSystemSpeechDictation(isZh) { text ->
+                    input = if (input.isBlank()) text else "$input $text"
+                }
+            } else {
+                vm.startVoiceRecording()
+            }
+        }
+    }
+
+    fun requestVoiceWithPermission(mode: String) {
+        // The mic button always requests "cloud", but AUTO mode may have already degraded to the
+        // system recognizer this session (or have no usable cloud credential/runtime at all), so the
+        // actual engine used can differ from what was asked for -- resolve it before acting.
+        val resolvedMode = if (mode == "system") "system" else when (vm.resolveAsrEngineForNextTap()) {
+            AsrEngine.SYSTEM -> "system"
+            AsrEngine.CLOUD -> mode
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            if (resolvedMode == "system") {
+                vm.startSystemSpeechDictation(isZh) { text ->
+                    input = if (input.isBlank()) text else "$input $text"
+                }
+            } else {
+                vm.startVoiceRecording()
+            }
+        } else {
+            pendingVoiceAction = resolvedMode
+            recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(lastCompletedAssistant, voiceState.autoReadAloud) {
+        val pair = lastCompletedAssistant ?: return@LaunchedEffect
+        if (voiceState.autoReadAloud && pair.first != lastAutoReadMsgId && pair.second.isNotBlank()) {
+            lastAutoReadMsgId = pair.first
+            vm.speakMessage(pair.first, pair.second, isZh)
+        }
+    }
+
     LaunchedEffect(sessionId) {
         val prev = lastDraftSessionId
         if (prev != null && prev != sessionId) {
@@ -263,9 +326,13 @@ fun ChatScreen(
             topBar = {
                 TopAppBar(
                     navigationIcon = {
+                        val drawerBtnInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
-                            modifier = Modifier.testTag("chat_drawer_button")
+                            interactionSource = drawerBtnInteraction,
+                            modifier = Modifier
+                                .pressFeedback(drawerBtnInteraction, DshnMotion.PressScale)
+                                .testTag("chat_drawer_button")
                         ) {
                             Icon(Icons.Rounded.Menu, contentDescription = tr("对话列表", "Chats"))
                         }
@@ -285,10 +352,14 @@ fun ChatScreen(
                         )
                     },
                     actions = {
+                        val newBtnInteraction = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = { vm.startNewChat() },
                             enabled = !sessionBusy,
-                            modifier = Modifier.testTag("chat_new_button")
+                            interactionSource = newBtnInteraction,
+                            modifier = Modifier
+                                .pressFeedback(newBtnInteraction, DshnMotion.PressScale)
+                                .testTag("chat_new_button")
                         ) {
                             Icon(Icons.Rounded.AddComment, contentDescription = tr("新对话", "New chat"))
                         }
@@ -323,6 +394,13 @@ fun ChatScreen(
                     onRetryLastPrompt = { vm.retryLastPrompt() }
                 )
 
+                SessionActivityStrip(
+                    goal = sessionGoal,
+                    todos = sessionTodos,
+                    streaming = streaming,
+                    onControlGoal = { vm.controlGoal(it) }
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -337,22 +415,30 @@ fun ChatScreen(
                             }
                         )
                     } else {
-                        MessageList(
-                            sessionId = sessionId,
-                            messages = messages,
-                            streaming = streaming,
-                            canChat = canChat,
-                            scrollToBottomNonce = scrollToBottomNonce,
-                            onCopy = { vm.copyToClipboard("message", it) },
-                            onRegenerate = { vm.retryLastPrompt() },
-                            onEdit = { text ->
-                                if (input.isNotBlank() && input != text) {
-                                    pendingEditDraft = text
-                                } else {
-                                    input = text
+                        CompositionLocalProvider(LocalHistoryImageLoader provides vm.historyImageLoader) {
+                            MessageList(
+                                sessionId = sessionId,
+                                messages = messages,
+                                streaming = streaming,
+                                canChat = canChat,
+                                waitingToolCallId = pendingPermission?.takeIf { it.sessionId == sessionId }?.toolCallId,
+                                speakingMessageId = voiceState.speakingMessageId,
+                                speakingLoading = voiceState.speakingLoading,
+                                scrollToBottomNonce = scrollToBottomNonce,
+                                onCopy = { vm.copyToClipboard("message", it) },
+                                onRegenerate = { vm.retryLastPrompt() },
+                                onEdit = { text ->
+                                    if (input.isNotBlank() && input != text) {
+                                        pendingEditDraft = text
+                                    } else {
+                                        input = text
+                                    }
+                                },
+                                onToggleReadAloud = { msgId, text ->
+                                    vm.toggleReadAloud(msgId, text, isZh)
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -370,9 +456,26 @@ fun ChatScreen(
                     attachingImage = attachingImage,
                     pendingFiles = pendingFiles,
                     attachingFile = attachingFile,
-                    onOpenAttachSheet = { showAttachSheet = true },
+                    voiceState = voiceState,
+                    onPickAlbum = { vm.whenImageInputAllowed { launchAlbumPicker() } },
+                    onPickCamera = { vm.whenImageInputAllowed { launchCameraCapture() } },
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
                     onRemoveImage = { vm.removePendingImage(it) },
                     onRemoveFile = { vm.removePendingFile(it) },
+                    onStartVoiceRecording = { requestVoiceWithPermission("cloud") },
+                    onStopVoiceAndTranscribe = {
+                        vm.stopVoiceRecordingAndTranscribe { transcript ->
+                            input = if (input.isBlank()) transcript else "$input $transcript"
+                        }
+                    },
+                    onFinishSystemDictation = { vm.finishSystemDictation() },
+                    onCancelVoiceRecording = { vm.cancelVoiceRecording() },
+                    onStartSystemDictation = { requestVoiceWithPermission("system") },
+                    onSetTtsVoice = { vm.setTtsVoice(it) },
+                    onSetAutoReadAloud = { vm.setAutoReadAloud(it) },
+                    onSetAsrMode = { vm.setAsrMode(it) },
+                    currentAsrEngine = vm.resolveAsrEngineForNextTap(),
+                    onStopSpeaking = { vm.stopSpeaking() },
                     enabled = !readOnly,
                     // Wait for attachments still being decoded/copied, or they would miss this message.
                     canSend = canChat && !attachingImage && !attachingFile &&
@@ -387,6 +490,8 @@ fun ChatScreen(
                     onToggleSessionTrustAll = { vm.setActiveSessionTrustAll(it) },
                     onRevokeToolApproval = { vm.revokeActiveSessionToolApproval(it) },
                     onClearSessionApprovals = { vm.clearActiveSessionApprovals() },
+                    planMode = planMode,
+                    onTogglePlanMode = { vm.setPlanMode(it) },
                     usageUsed = usageUsed,
                     usageSize = usageSize,
                     contextInspect = contextInspect,
@@ -407,15 +512,6 @@ fun ChatScreen(
                 )
             }
         }
-    }
-
-    if (showAttachSheet) {
-        AttachSheet(
-            onDismiss = { showAttachSheet = false },
-            onPickAlbum = { showAttachSheet = false; vm.whenImageInputAllowed { launchAlbumPicker() } },
-            onPickCamera = { showAttachSheet = false; vm.whenImageInputAllowed { launchCameraCapture() } },
-            onPickFile = { showAttachSheet = false; filePicker.launch(arrayOf("*/*")) }
-        )
     }
 
     if (showDirDialog) {

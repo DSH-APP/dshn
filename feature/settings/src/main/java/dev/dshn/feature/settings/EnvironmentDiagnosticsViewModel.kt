@@ -118,8 +118,6 @@ class EnvironmentDiagnosticsViewModel(
         clipboardHelper.copy(label, text)
     }
 
-    fun isBundledPnpmReady(): Boolean = environmentCoordinator.isBundledPnpmReady()
-
     fun exportSanitizedDiagnosticsToClipboard() {
         viewModelScope.launch(Dispatchers.IO) {
             val statusSnap = runtimeSessionCoordinator.getStatusSnapshot()

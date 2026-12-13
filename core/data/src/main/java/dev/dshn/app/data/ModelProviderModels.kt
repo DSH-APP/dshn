@@ -17,6 +17,7 @@ data class ThirdPartyModelEntry(
     val maxTokens: Int? = null,
     val supportsTools: Boolean = true,
     val supportsImage: Boolean = false,
+    val supportsAudio: Boolean = false,
     val supportsReasoning: Boolean = false,
     /** Optional override for `compat.maxTokensField`: "", "max_tokens", or "max_completion_tokens". */
     val compatMaxTokensField: String = "",

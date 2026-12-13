@@ -121,6 +121,36 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun voicePreferencesPersistAcrossReloads() {
+        val filesDir = tmp.newFolder("files-voice")
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals("stella", store.current().ttsVoice)
+        assertFalse(store.current().autoReadAloud)
+        assertEquals(AsrMode.AUTO, store.current().asrMode)
+
+        store.update { it.copy(ttsVoice = "tide", autoReadAloud = true, asrMode = AsrMode.SYSTEM) }
+        val reloaded = SettingsStore(filesDir, xorCipher)
+        assertEquals("tide", reloaded.current().ttsVoice)
+        assertTrue(reloaded.current().autoReadAloud)
+        assertEquals(AsrMode.SYSTEM, reloaded.current().asrMode)
+    }
+
+    @Test
+    fun legacySettingsJsonWithoutVoiceKeysLoadsWithDefaults() {
+        val filesDir = tmp.newFolder("files-legacy-voice")
+        val securityDir = File(filesDir, "security")
+        securityDir.mkdirs()
+        // Hand-crafted settings.json from before ttsVoice/autoReadAloud/asrMode existed.
+        File(securityDir, "settings.json").writeText(
+            """{"permissionMode":"WORKSPACE_WRITE","selectedModel":"deepseek-flash"}"""
+        )
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals("stella", store.current().ttsVoice)
+        assertFalse(store.current().autoReadAloud)
+        assertEquals(AsrMode.AUTO, store.current().asrMode)
+    }
+
+    @Test
     fun credentialRevisionIncrementsWhenApiKeyChanges() {
         val filesDir = tmp.newFolder("files-cred-rev")
         val store = SettingsStore(filesDir, xorCipher)
@@ -131,5 +161,20 @@ class SettingsStoreTest {
         val r2 = store.credentialRevision.value
         assertEquals(true, r1 > r0)
         assertEquals(true, r2 > r1)
+    }
+
+    @Test
+    fun reduceMotionDefaultsOffPersistsAndLoadsLegacySettingsCleanly() {
+        val filesDir = tmp.newFolder("files-reduce-motion")
+        val securityDir = File(filesDir, "security").apply { mkdirs() }
+        File(securityDir, "settings.json").writeText(
+            """{"permissionMode":"WORKSPACE_WRITE","selectedModel":"deepseek-flash"}"""
+        )
+        val store = SettingsStore(filesDir, xorCipher)
+        assertFalse(store.current().reduceMotion)
+
+        store.update { it.copy(reduceMotion = true) }
+        val reloaded = SettingsStore(filesDir, xorCipher)
+        assertTrue(reloaded.current().reduceMotion)
     }
 }

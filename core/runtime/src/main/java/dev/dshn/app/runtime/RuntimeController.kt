@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import dev.dshn.app.acp.AttachmentImageRefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -202,6 +203,12 @@ class RuntimeController(
         json.parseToJsonElement(raw).jsonObject
     }
 
+    /** Bytes of one stored history picture, or null when DSH reports it missing/corrupt. */
+    suspend fun readAttachmentImageFromBridge(refJson: String): ByteArray? = withContext(Dispatchers.IO) {
+        val encoded = requireService().readAttachmentImageFromBridge(refJson)
+        AttachmentImageRefs.decodeImagePayload(LargePayloadXfer.decode(encoded))
+    }
+
     suspend fun deleteSessionFromBridge(sessionId: String): JsonObject = withContext(Dispatchers.IO) {
         val raw = requireService().deleteSessionFromBridge(sessionId)
         json.parseToJsonElement(raw).jsonObject
@@ -253,6 +260,41 @@ class RuntimeController(
         val raw = requireService().syncProvidersFromBridge(providersJson)
         json.parseToJsonElement(raw).jsonObject
     }
+
+    suspend fun getSpeechStatusFromBridge(): JsonObject = withContext(Dispatchers.IO) {
+        val raw = requireService().getSpeechStatusFromBridge()
+        json.parseToJsonElement(raw).jsonObject
+    }
+
+    suspend fun transcribeSpeechFromBridge(wavContainerPath: String, language: String = "auto"): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().transcribeSpeechFromBridge(wavContainerPath, language)
+            json.parseToJsonElement(raw).jsonObject
+        }
+
+    suspend fun synthesizeSpeechFromBridge(text: String, voice: String, outContainerPath: String): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().synthesizeSpeechFromBridge(text, voice, outContainerPath)
+            json.parseToJsonElement(raw).jsonObject
+        }
+
+    suspend fun getSessionRuntimeStateFromBridge(sessionId: String?): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().getSessionRuntimeStateFromBridge(sessionId.orEmpty())
+            json.parseToJsonElement(raw).jsonObject
+        }
+
+    suspend fun setPlanModeFromBridge(sessionId: String, active: Boolean): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().setPlanModeFromBridge(sessionId, active)
+            json.parseToJsonElement(raw).jsonObject
+        }
+
+    suspend fun controlGoalFromBridge(sessionId: String, action: String): JsonObject =
+        withContext(Dispatchers.IO) {
+            val raw = requireService().controlGoalFromBridge(sessionId, action)
+            json.parseToJsonElement(raw).jsonObject
+        }
 
     suspend fun sendPrompt(requestId: String, sessionId: String, text: String) = withContext(Dispatchers.IO) {
         requireService().sendPrompt(requestId, sessionId, text)

@@ -121,7 +121,8 @@ class EnvManager(
     private val posixOps: TarGzExtractor.PosixFsOps = TarGzExtractor.DefaultPosixFsOps,
     private val assetApkSliceOpener: ((String) -> Triple<String, Long, Long>?)? = null,
     private val nativeLibDir: File? = null,
-    private val apkFingerprintProvider: () -> String = { "" }
+    private val apkFingerprintProvider: () -> String = { "" },
+    private val networkDnsSnapshotProvider: () -> NetworkDnsSnapshot = { NetworkDnsSnapshot() }
 ) {
     constructor(context: Context, launcher: ContainerLauncher = ContainerLauncher(context)) : this(
         filesDir = context.filesDir,
@@ -147,7 +148,8 @@ class EnvManager(
             } catch (_: Throwable) {
                 ""
             }
-        }
+        },
+        networkDnsSnapshotProvider = { ContainerDnsBridge.readAndroidNetworkDnsSnapshot(context) }
     )
 
     private fun openAssetStream(assetPath: String): InputStream? {
@@ -334,10 +336,14 @@ class EnvManager(
                 posixOps.chmod(d, if (rel == "tmp") 0x1FF else 0x1ED)
             }
 
-            // Configure container DNS and default PATH / SSL_CERT_FILE / NODE_OPTIONS for interactive shells
+            // Configure container DNS, /etc/hosts and default PATH / SSL_CERT_FILE / NODE_OPTIONS for interactive shells
             val stagedResolv = File(staging, "etc/resolv.conf")
-            writeFsyncAtomic(stagedResolv, "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n".toByteArray(Charsets.UTF_8))
+            val resolvContent = ContainerDnsConfig.buildResolvConf(runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() })
+            writeFsyncAtomic(stagedResolv, resolvContent.toByteArray(Charsets.UTF_8))
             posixOps.chmod(stagedResolv, 0x1A4) // 0644
+            val stagedHosts = File(staging, "etc/hosts")
+            ContainerDnsConfig.ensureHostsFile(stagedHosts)
+            posixOps.chmod(stagedHosts, 0x1A4) // 0644
             ensureContainerProfile(File(staging, "root/.bashrc"))
             ensureContainerProfile(File(staging, "root/.profile"))
 
@@ -388,14 +394,22 @@ class EnvManager(
 
     private fun ensureContainerProfile(profileFile: File) {
         val marker = "# DSHN bundled runtime PATH"
+        val legacyNodeOptLine = "if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\"; fi"
+        val idempotentNodeOptLine = "if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then case \" \${NODE_OPTIONS:-} \" in *\"--require=/opt/dshn/dshn-dns-preload.cjs\"*) ;; *) export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\" ;; esac; fi"
         val existing = if (profileFile.exists()) runCatching { profileFile.readText(Charsets.UTF_8) }.getOrDefault("") else ""
-        if (existing.contains(marker)) return
+        if (existing.contains(marker)) {
+            if (existing.contains(legacyNodeOptLine)) {
+                val fixed = existing.replace(legacyNodeOptLine, idempotentNodeOptLine)
+                writeFsyncAtomic(profileFile, fixed.toByteArray(Charsets.UTF_8))
+            }
+            return
+        }
         val block = buildString {
             if (existing.isNotEmpty() && !existing.endsWith("\n")) append("\n")
             append("\n$marker\n")
             append("export PATH=\"/opt/node24/bin:\$PATH\"\n")
             append("if [ -f /etc/ssl/certs/ca-certificates.crt ]; then export SSL_CERT_FILE=\"/etc/ssl/certs/ca-certificates.crt\"; fi\n")
-            append("if [ -f /opt/dshn/dshn-dns-preload.cjs ]; then export NODE_OPTIONS=\"--require=/opt/dshn/dshn-dns-preload.cjs \${NODE_OPTIONS:-}\"; fi\n")
+            append("$idempotentNodeOptLine\n")
         }
         writeFsyncAtomic(profileFile, (existing + block).toByteArray(Charsets.UTF_8))
     }
@@ -538,7 +552,7 @@ class EnvManager(
             }
             if (!stagingDir.renameTo(targetDir)) {
                 if (hadExisting && backupDir.exists()) backupDir.renameTo(targetDir)
-                error("Failed to commit staged pnpm into ${targetDir.absolutePath}")
+                error("Failed to install staged pnpm directory")
             }
             if (backupDir.exists()) backupDir.deleteRecursively()
 
@@ -552,6 +566,7 @@ class EnvManager(
             for (link in pnpmSymlinks) {
                 val lf = File(rootfs, link.linkPath)
                 lf.parentFile?.mkdirs()
+                if (lf.exists()) lf.delete()
                 posixOps.symlink(link.target, lf)
             }
             isBundledPnpmReady()
@@ -683,9 +698,6 @@ class EnvManager(
         return result
     }
 
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
     private fun hasAllStagedAssetsOnDisk(
         optDshn: File,
         hasBundledAssets: Boolean,
@@ -693,26 +705,32 @@ class EnvManager(
         expectedHashes: Map<String, String>
     ): Boolean {
         if (hasBundledAssets) {
-            if (expectedHashes.isEmpty()) return false
             for ((assetName, _) in BUNDLED_ASSETS) {
                 val f = File(optDshn, assetName)
-                val expected = expectedHashes[assetName] ?: return false
                 if (!f.isFile || f.length() <= 0L) return false
+                val expected = expectedHashes[assetName]
+                if (expected.isNullOrEmpty()) return false
                 val actual = runCatching { sha256Hex(f.readBytes()) }.getOrNull() ?: return false
                 if (actual != expected) return false
             }
         }
         if (nativeRelaySrc != null && nativeRelaySrc.isFile) {
             val relay = File(optDshn, "dshn-mcp-relay")
-            val expected = expectedHashes["dshn-mcp-relay"] ?: return false
             if (!relay.isFile || relay.length() != nativeRelaySrc.length()) return false
+            val expected = expectedHashes["dshn-mcp-relay"]
+            if (expected.isNullOrEmpty()) return false
             val actual = runCatching { sha256Hex(relay.readBytes()) }.getOrNull() ?: return false
             if (actual != expected) return false
         }
         val resolv = File(rootfs, "etc/resolv.conf")
         if (!resolv.isFile || resolv.length() <= 0L) return false
+        val hosts = File(rootfs, "etc/hosts")
+        if (!hosts.isFile || hosts.length() <= 0L) return false
         return true
     }
+
+    private fun sha256Hex(data: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
     /**
      * Migrates pre-release flat `/root/.dsh/.credentials.yaml` (and terminal `/root/.dsh-terminal/.credentials.yaml`)
@@ -953,9 +971,9 @@ class EnvManager(
             name = "node_runtime",
             passed = nodeRes.exitCode == 0 && nodeVer.isNotEmpty() && nodeCompat,
             detail = when {
-                nodeVer.isNotEmpty() && nodeCompat -> "$nodeVer (>= $MIN_NODE_VERSION)"
-                nodeVer.isNotEmpty() -> "$nodeVer (requires >= $MIN_NODE_VERSION for DSH $TARGET_DSH_VERSION)"
-                else -> formatSelfTestExitFailure(nodeRes.exitCode, nodeRes.stderr)
+                nodeVer.isNotEmpty() && nodeCompat -> "$nodeVer (^$MIN_NODE_VERSION || >=26.13.1)"
+                nodeVer.isNotEmpty() -> "$nodeVer (requires ^$MIN_NODE_VERSION || >=26.13.1 for DSH $TARGET_DSH_VERSION)"
+                else -> "exit=${nodeRes.exitCode} ${nodeRes.stderr.take(120)}"
             }
         )
 
@@ -998,14 +1016,36 @@ class EnvManager(
             detail = if (ptyRes.stdout.contains("PTY_LOAD_OK")) "node-pty spawn available" else formatSelfTestExitFailure(ptyRes.exitCode, ptyRes.stderr)
         )
 
+        ensureResolvConf()
+
+        val hostsFile = File(rootfs, "etc/hosts")
+        val hostsText = runCatching { hostsFile.readText(Charsets.UTF_8) }.getOrDefault("")
+        val hostsOk = hostsText.contains("127.0.0.1") && hostsText.contains("::1") && hostsText.contains("localhost")
+        checks += SelfTestCheck(
+            name = "etc_hosts_localhost",
+            passed = hostsOk,
+            detail = if (hostsOk) "127.0.0.1 + ::1 localhost ready" else "etc/hosts missing dual-stack localhost"
+        )
+
+        val dnsSnap = runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() }
         val dnsRes = runner("/opt/node24/bin/node", arrayOf(
             "-e",
-            "import('node:dns/promises').then(d=>d.lookup('api.deepseek.com')).then(r=>{console.log(r.address)}).catch(e=>{console.error(e.message);process.exit(1)})"
+            "const t=Date.now();import('node:dns/promises').then(d=>d.lookup('api.deepseek.com')).then(r=>{console.log(r.address+' ('+(Date.now()-t)+'ms)')}).catch(e=>{console.error((e.code||'')+' '+e.message);process.exit(1)})"
         ))
+        val dnsModeHint = buildString {
+            append(dnsSnap.transportLabel)
+            if (dnsSnap.vpnActive) append("+vpn")
+            if (dnsSnap.privateDnsActive) append("+dot")
+            if (dnsSnap.systemServers.isNotEmpty()) append(" [" + dnsSnap.systemServers.take(2).joinToString(",") + "]")
+        }
         checks += SelfTestCheck(
             name = "dns_deepseek_api",
             passed = dnsRes.exitCode == 0,
-            detail = if (dnsRes.exitCode == 0) "resolved ${dnsRes.stdout.trim()}" else formatSelfTestExitFailure(dnsRes.exitCode, dnsRes.stderr)
+            detail = if (dnsRes.exitCode == 0) {
+                "resolved ${dnsRes.stdout.trim()} · $dnsModeHint"
+            } else {
+                "exit=${dnsRes.exitCode} ${dnsRes.stderr.take(120)} · $dnsModeHint"
+            }
         )
 
         val allOk = checks.all { it.passed }
@@ -1072,15 +1112,23 @@ class EnvManager(
     }
 
     private fun ensureResolvConf() {
+        ContainerDnsConfig.ensureHostsFile(File(rootfs, "etc/hosts"))
+        ensureContainerProfile(File(rootfs, "root/.bashrc"))
+        ensureContainerProfile(File(rootfs, "root/.profile"))
+
         val resolv = File(rootfs, "etc/resolv.conf")
         val currentText = runCatching { resolv.readText(Charsets.UTF_8) }.getOrDefault("")
+        val isLegacyStaticDefault = currentText.trim() == "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8"
+        val isManaged = currentText.startsWith("# Managed by DSHN")
         val needsRepair = !resolv.exists() ||
             currentText.isBlank() ||
+            isManaged ||
+            isLegacyStaticDefault ||
             (currentText.contains("127.0.0.53") && !currentText.contains("223.5.5.5"))
         if (needsRepair) {
-            resolv.parentFile?.mkdirs()
-            writeFsyncAtomic(resolv, "nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 8.8.8.8\n".toByteArray(Charsets.UTF_8))
-            resolv.setReadable(true, false)
+            val snap = runCatching { networkDnsSnapshotProvider() }.getOrElse { NetworkDnsSnapshot() }
+            val nextContent = ContainerDnsConfig.buildResolvConf(snap)
+            ContainerDnsConfig.writeResolvConfIfChanged(resolv, nextContent)
         }
     }
 
@@ -1124,12 +1172,12 @@ class EnvManager(
 
     companion object {
         const val BUNDLED_ENV_MANIFEST_ASSET = "env/bundle-manifest.json"
-        const val TARGET_DSH_VERSION = "0.2.2-rc.5"
-        const val MIN_NODE_VERSION = "24.9.0"
+        const val TARGET_DSH_VERSION = "0.3.0-rc.1"
+        const val MIN_NODE_VERSION = "24.22.3"
         const val CURRENT_SESSION_FORMAT_VERSION = 4
         const val MAX_SUPPORTED_SESSION_FORMAT_VERSION = 10
         const val REQUIRED_ALLOW_SCRIPTS =
-            "@deepseek-ai/dsh-subprocess-local,koffi,node-pty,@google/genai,protobufjs"
+            "@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
         private const val PROFILE_RES_OPT_MARKER = "/* dshn-profile-resolution-opt-v1 */"
 
         /**
@@ -1196,7 +1244,44 @@ class EnvManager(
          */
         internal fun patchDshBootResolutionSource(src: String): String? {
             if (src.contains(PROFILE_RES_OPT_MARKER)) return null
-            val targetHunk1 = """function prefixes(path) {
+            val targetHunk1V023 = """function prefixes(path) {
+	const configured = resolve(path) + sep;
+	const canonical = canonicalPath(path) + sep;
+	return canonical === configured ? [configured] : [configured, canonical];
+}
+function compileResolution(resolution) {
+	return {
+		entries: new Map(resolution.entries.map((entry) => [entry.name, {
+			...entry,
+			realDir: canonicalPath(entry.packageDir)
+		}])),
+		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+		profilesDir: resolution.profilesDir,
+		profileDir: resolution.profileDir,
+		profilePaths: prefixes(resolution.profilesDir),
+		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],"""
+            val replacementHunk1V023 = """$PROFILE_RES_OPT_MARKER
+function prefixes(path, realDir = canonicalPath(path)) {
+	const configured = resolve(path) + sep;
+	const canonical = realDir + sep;
+	return canonical === configured ? [configured] : [configured, canonical];
+}
+function compileResolution(resolution) {
+	const linked = resolution.linkedRoots.length !== 0;
+	const entries = resolution.entries.map((entry) => ({
+		...entry,
+		realDir: entry.scope === "installation" && !linked ? void 0 : canonicalPath(entry.packageDir)
+	}));
+	return {
+		entries: new Map(entries.map((entry) => [entry.name, entry])),
+		bundlePlugins: new Map((resolution.bundlePlugins ?? []).map((plugin) => [plugin.name, plugin.bundleDir])),
+		profilesDir: resolution.profilesDir,
+		profileDir: resolution.profileDir,
+		profilePaths: prefixes(resolution.profilesDir),
+		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
+		installationPaths: linked ? [...new Set(entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir, entry.realDir)))] : [],"""
+            val targetHunk1Legacy = """function prefixes(path) {
 	const configured = resolve(path) + sep;
 	const canonical = canonicalPath(path) + sep;
 	return canonical === configured ? [configured] : [configured, canonical];
@@ -1212,7 +1297,7 @@ function compileResolution(resolution) {
 		profilePaths: prefixes(resolution.profilesDir),
 		profile: resolution.profileDir === void 0 ? [] : prefixes(resolution.profileDir),
 		installationPaths: [...new Set(resolution.entries.filter((entry) => entry.scope === "installation").flatMap((entry) => prefixes(entry.packageDir)))],"""
-            val replacementHunk1 = """$PROFILE_RES_OPT_MARKER
+            val replacementHunk1Legacy = """$PROFILE_RES_OPT_MARKER
 function prefixes(path, realDir = canonicalPath(path)) {
 	const configured = resolve(path) + sep;
 	const canonical = realDir + sep;
@@ -1241,8 +1326,13 @@ function compileResolution(resolution) {
 			for (const root of successor.linkedRoots) current.push(root.realPath);
 			this.moved.forget(current);
 		}"""
-            if (!src.contains(targetHunk1) || !src.contains(targetHunk2)) return null
-            return src.replaceFirst(targetHunk1, replacementHunk1).replaceFirst(targetHunk2, replacementHunk2)
+            if (!src.contains(targetHunk2)) return null
+            val patchedHunk1 = when {
+                src.contains(targetHunk1V023) -> src.replaceFirst(targetHunk1V023, replacementHunk1V023)
+                src.contains(targetHunk1Legacy) -> src.replaceFirst(targetHunk1Legacy, replacementHunk1Legacy)
+                else -> return null
+            }
+            return patchedHunk1.replaceFirst(targetHunk2, replacementHunk2)
         }
 
         internal const val BRIDGE_PATCH_ASSET_NAME = "dshn-bridge.patch.yml"
@@ -1262,6 +1352,11 @@ function compileResolution(resolution) {
          * Relative entries (e.g. `./dshn-session-bridge.mjs`) and header/comment lines are always
          * kept untouched. Pure text transform: entry blocks are delimited by lines matching
          * `^\s*- id:`, so this never depends on a YAML parser and is safe to unit test directly.
+         *
+         * This keeps the staged patch always consistent with whatever DSH package tree is
+         * actually on disk (old or new), instead of referencing optional voice-plugin modules that
+         * only exist in a newer bundle than the one currently installed - the direct cause of the
+         * `ERR_MODULE_NOT_FOUND` errors seen when a new patch lands on an old, not-yet-upgraded rootfs.
          */
         internal fun filterBridgePatchEntries(patchText: String, pathExists: (String) -> Boolean): String {
             val lines = patchText.lines()
@@ -1283,7 +1378,10 @@ function compileResolution(resolution) {
             return (header + keptBlocks.flatten()).joinToString("\n")
         }
 
-        fun formatSelfTestExitFailure(exitCode: Int, stderr: String): String {
+        /**
+         * Formats container self-test exit failures with explicit Android seccomp SIGSYS guidance.
+         */
+        internal fun formatSelfTestExitFailure(exitCode: Int, stderr: String): String {
             val snippet = stderr.trim().take(120)
             return if (exitCode == RuntimeSupervisor.EXIT_CODE_SIGSYS) {
                 val base = "exit=159 (SIGSYS: 被 Android seccomp 拦截)"
@@ -1293,11 +1391,20 @@ function compileResolution(resolution) {
             }
         }
 
+        /**
+         * Matches `@deepseek-ai/dsh@0.3.0-rc.1` engine floor: `^24.22.3 || >=26.13.1`.
+         */
         fun isNodeVersionCompatible(versionText: String): Boolean {
             val m = Regex("""v?(\d+)\.(\d+)\.(\d+)""").find(versionText) ?: return false
             val maj = m.groupValues[1].toIntOrNull() ?: return false
             val min = m.groupValues[2].toIntOrNull() ?: return false
-            return maj > 24 || (maj == 24 && min >= 9)
+            val pat = m.groupValues[3].toIntOrNull() ?: return false
+            return when {
+                maj == 24 -> min > 22 || (min == 22 && pat >= 3)
+                maj == 26 -> min > 13 || (min == 13 && pat >= 1)
+                maj > 26 -> true
+                else -> false
+            }
         }
 
         fun isDshVersionAtTarget(installed: String, target: String = TARGET_DSH_VERSION): Boolean {

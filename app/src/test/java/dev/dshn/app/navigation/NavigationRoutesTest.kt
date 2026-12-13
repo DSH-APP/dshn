@@ -4,6 +4,7 @@ import dev.dshn.feature.bridge.DeviceBridgeRoute
 import dev.dshn.feature.bridge.DeviceLabRoute
 import dev.dshn.feature.chat.ChatRoute
 import dev.dshn.feature.settings.AboutRoute
+import dev.dshn.feature.settings.MotionCatalogRoute
 import dev.dshn.feature.settings.SettingsBackgroundRoute
 import dev.dshn.feature.settings.SettingsDiagnosticsRoute
 import dev.dshn.feature.settings.SettingsEnvironmentRoute
@@ -51,5 +52,6 @@ class NavigationRoutesTest {
         assertEquals(SettingsEnvironmentRoute, json.decodeFromString<SettingsEnvironmentRoute>(json.encodeToString(SettingsEnvironmentRoute)))
         assertEquals(SettingsDiagnosticsRoute, json.decodeFromString<SettingsDiagnosticsRoute>(json.encodeToString(SettingsDiagnosticsRoute)))
         assertEquals(AboutRoute, json.decodeFromString<AboutRoute>(json.encodeToString(AboutRoute)))
+        assertEquals(MotionCatalogRoute, json.decodeFromString<MotionCatalogRoute>(json.encodeToString(MotionCatalogRoute)))
     }
 }

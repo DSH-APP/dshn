@@ -30,6 +30,7 @@ import dev.dshn.app.runtime.DeepSeekAccountUiState
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
+import dev.dshn.app.runtime.GitPluginImporter
 import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginsListSnapshot
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
@@ -58,6 +59,7 @@ data class ModelTestUiState(
     val modelId: String = "",
     val testTools: Boolean = true,
     val testVision: Boolean = false,
+    val testAudio: Boolean = false,
     val report: ModelConfigTestReport? = null
 )
 
@@ -93,9 +95,9 @@ class SettingsViewModel(
     private val _localPluginStagingBytes = MutableStateFlow(0L)
     val localPluginStagingBytes: StateFlow<Long> = _localPluginStagingBytes.asStateFlow()
 
-    // Guards importLocalPlugin against a fast double-tap on the install confirm dialog:
-    // runtimeSessionCoordinator's own busy guard only covers the final bridge registration
-    // call, leaving the earlier staging phase (which can take seconds) unguarded.
+    // Guards importGitPlugin/importLocalPlugin against a fast double-tap on the install confirm
+    // dialog: runtimeSessionCoordinator's own busy guard only covers the final bridge registration
+    // call, leaving the earlier download/stage phase (which can take seconds) unguarded.
     private val pluginImportInFlight = AtomicBoolean(false)
 
     private val _thirdPartyFetchStates = MutableStateFlow<Map<String, ThirdPartyFetchUiState>>(emptyMap())
@@ -486,6 +488,7 @@ class SettingsViewModel(
             modelId = cleanModel,
             testTools = true,
             testVision = cleanModel.contains("flash", ignoreCase = true),
+            testAudio = true,
             report = null
         )
         runCurrentModelTest()
@@ -505,6 +508,7 @@ class SettingsViewModel(
             modelId = targetModelId,
             testTools = chosen?.supportsTools ?: true,
             testVision = chosen?.supportsImage ?: false,
+            testAudio = chosen?.supportsAudio ?: false,
             report = null
         )
         if (targetModelId.isNotBlank()) {
@@ -515,13 +519,15 @@ class SettingsViewModel(
     fun updateModelTestOptions(
         modelId: String? = null,
         testTools: Boolean? = null,
-        testVision: Boolean? = null
+        testVision: Boolean? = null,
+        testAudio: Boolean? = null
     ) {
         val cur = _modelTestState.value
         _modelTestState.value = cur.copy(
             modelId = modelId ?: cur.modelId,
             testTools = testTools ?: cur.testTools,
-            testVision = testVision ?: cur.testVision
+            testVision = testVision ?: cur.testVision,
+            testAudio = testAudio ?: cur.testAudio
         )
     }
 
@@ -538,6 +544,7 @@ class SettingsViewModel(
                     ThirdPartyModelEntry(
                         id = cur.modelId.trim().ifEmpty { DEEPSEEK_DEFAULT_VISION_MODEL_ID },
                         supportsImage = cur.testVision,
+                        supportsAudio = cur.testAudio,
                         supportsTools = cur.testTools
                     )
                 )
@@ -548,6 +555,7 @@ class SettingsViewModel(
                     model = m,
                     testTools = cur.testTools,
                     testVision = cur.testVision,
+                    testAudio = cur.testAudio,
                     isDeepSeekOfficial = true
                 )
             } else {
@@ -559,7 +567,8 @@ class SettingsViewModel(
                         ThirdPartyModelEntry(
                             id = cur.modelId.trim(),
                             supportsTools = cur.testTools,
-                            supportsImage = cur.testVision
+                            supportsImage = cur.testVision,
+                            supportsAudio = cur.testAudio
                         )
                     )
                 val testReport = ModelConfigTester.testOpenAiCompatibleModel(
@@ -569,6 +578,7 @@ class SettingsViewModel(
                     model = entry,
                     testTools = cur.testTools,
                     testVision = cur.testVision,
+                    testAudio = cur.testAudio,
                     isDeepSeekOfficial = false
                 )
                 // If a loopback https:// provider handshook over http:// during test, persist the
@@ -606,6 +616,7 @@ class SettingsViewModel(
         val updated = existing.copy(
             supportsTools = patch.supportsTools ?: existing.supportsTools,
             supportsImage = patch.supportsImage ?: existing.supportsImage,
+            supportsAudio = patch.supportsAudio ?: existing.supportsAudio,
             compatMaxTokensField = patch.compatMaxTokensField ?: existing.compatMaxTokensField,
             compatSupportsStrictMode = patch.compatSupportsStrictMode ?: existing.compatSupportsStrictMode,
             compatSupportsDeveloperRole = patch.compatSupportsDeveloperRole ?: existing.compatSupportsDeveloperRole
@@ -623,6 +634,10 @@ class SettingsViewModel(
 
     fun setLocaleMode(mode: AppLocaleMode) {
         updateSettings { it.copy(localeMode = mode) }
+    }
+
+    fun setReduceMotion(enabled: Boolean) {
+        updateSettings { it.copy(reduceMotion = enabled) }
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
@@ -732,7 +747,80 @@ class SettingsViewModel(
     }
 
     fun installPlugin(spec: String, onCompleted: (Boolean) -> Unit = {}) {
-        runtimeSessionCoordinator.installPlugin(spec.trim(), onCompleted)
+        val trimmed = spec.trim()
+        if (GitPluginImporter.looksLikeGitUrl(trimmed)) {
+            importGitPlugin(url = trimmed, onCompleted = onCompleted)
+            return
+        }
+        runtimeSessionCoordinator.installPlugin(trimmed, onCompleted)
+    }
+
+    fun importGitPlugin(
+        url: String,
+        ref: String = "",
+        subdir: String = "",
+        accessToken: String = "",
+        onCompleted: (Boolean) -> Unit = {}
+    ) {
+        if (!environmentCoordinator.isRootfsReady()) {
+            statusBannerBus.showLocalized(
+                "运行环境尚未准备好，请先完成环境初始化",
+                "Runtime environment is not ready yet"
+            )
+            onCompleted(false)
+            return
+        }
+        // Ignore a second request (e.g. a fast double-tap on the install confirm dialog) while the
+        // download/stage phase is in flight - runtimeSessionCoordinator's own busy guard only
+        // covers the later bridge registration call, not this earlier phase.
+        if (!pluginImportInFlight.compareAndSet(false, true)) {
+            onCompleted(false)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            var handedOffToInstall = false
+            try {
+                statusBannerBus.showLocalized(
+                    "正在从 Git 仓库拉取插件包（无需容器内 git）…",
+                    "Downloading plugin from Git repository…"
+                )
+                val staged = GitPluginImporter.stageFromGitSpec(
+                    rootfs = environmentCoordinator.rootfsDir,
+                    rawUrl = url,
+                    ref = ref,
+                    subdir = subdir,
+                    accessToken = accessToken
+                )
+                _localPluginStagingBytes.value = LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                staged.fold(
+                    onSuccess = { item ->
+                        handedOffToInstall = true
+                        runtimeSessionCoordinator.installPlugin(item.containerPath) { ok ->
+                            pluginImportInFlight.set(false)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                if (!ok) {
+                                    LocalPluginImporter.deleteStagedArtifact(item)
+                                }
+                                _localPluginStagingBytes.value =
+                                    LocalPluginImporter.stagingUsageBytes(environmentCoordinator.rootfsDir)
+                            }
+                            onCompleted(ok)
+                        }
+                    },
+                    onFailure = { err ->
+                        statusBannerBus.showLocalized(
+                            "Git 插件导入失败：${err.message}",
+                            "Git plugin import failed: ${err.message}"
+                        )
+                        onCompleted(false)
+                    }
+                )
+            } finally {
+                if (!handedOffToInstall) {
+                    pluginImportInFlight.set(false)
+                }
+            }
+        }
     }
 
     fun importLocalPlugin(context: Context, uri: Uri) {
@@ -743,8 +831,7 @@ class SettingsViewModel(
             )
             return
         }
-        // Ignore a second request (e.g. a fast double-tap on the install confirm dialog) while the
-        // staging phase is in flight.
+        // Same double-tap guard as importGitPlugin (see comment there).
         if (!pluginImportInFlight.compareAndSet(false, true)) {
             return
         }

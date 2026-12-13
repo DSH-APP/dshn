@@ -117,23 +117,25 @@ object DshContainerConfigSync {
     }
 
     /**
-     * Model-level `compat` switches that DSH's llm-pi-ai accepts for `api: "openai-completions"`
-     * (the "offer" entries of its COMPLETIONS_COMPAT_GATE). A model-level switch outside this set makes
-     * DSH mark that model invalid (INVALID_CONFIG): ACP then advertises imagePrompt=false and session/new
-     * on that route fails with "Internal error". `supportsStrictTools`, for example, is Anthropic-only.
+     * Model-level `compat` switches that DSH 0.3.0-rc.1's llm-pi-ai (pi-ai 1.9.0) accepts for
+     * `api: "openai-completions"` (the "offer" entries of its COMPLETIONS_COMPAT_GATE). A model-level
+     * switch outside this set makes DSH mark that model invalid (INVALID_CONFIG): ACP then advertises
+     * imagePrompt=false and session/new on that route fails with "Internal error".
      */
     internal val OPENAI_COMPLETIONS_COMPAT_FIELDS: Set<String> = setOf(
         "supportsStore", "supportsDeveloperRole", "supportsReasoningEffort", "supportsUsageInStreaming",
         "supportsFinishReason", "maxTokensField", "requiresToolResultName", "requiresAssistantAfterToolResult",
+        "requiresNonNullAssistantContent", "requiresToolsWithToolHistory",
         "requiresThinkingAsText", "requiresReasoningContentOnAssistantMessages", "thinkingFormat",
         "chatTemplateKwargs", "chatTemplateArgs", "supportsThinkingTokenBudget", "thinkingTokenBudgetField",
-        "vllmPriority", "supportsStrictMode", "cacheControlFormat", "supportsLongCacheRetention"
+        "vllmPriority", "supportsStrictMode", "cacheControlFormat", "promptCacheKeyMode",
+        "supportsLongCacheRetention"
     )
 
     /**
      * Resolves the default `acp` route written into `dshn-providers.patch.yml`:
-     * - Official API key -> `deepseek-official` / `deepseek-flash` (vision-capable in DSH 0.2.2-rc.5,
-     *   whereas upstream `dsh-acp-app` defaults to a route that may not advertise `supportsAcpImagePrompts`).
+     * - Official API key -> `deepseek` / `deepseek-flash` (vision-capable in DSH 0.2.3, whereas
+     *   upstream `dsh-acp-app` defaults to `deepseek-v4-flash` which fails `supportsAcpImagePrompts`).
      * - DeepSeek Account signed in -> `deepseek-account` / `deepseek-flash`.
      * - Third-party providers only -> prefer the first enabled model with `supportsImage == true`
      *   so `dsh-acp` advertises `promptCapabilities.image = true`, else first enabled model.
