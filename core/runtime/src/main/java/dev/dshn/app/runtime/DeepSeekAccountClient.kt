@@ -263,7 +263,7 @@ class DeepSeekAccountClient(
     }
 
     companion object {
-        const val DEFAULT_CLIENT_VERSION = "0.3.0-rc.1"
+        const val DEFAULT_CLIENT_VERSION = "0.3.0-rc.2"
         const val CODE_UNAUTHORIZED = 40003
         const val USAGE_URL = "$DEEPSEEK_PLATFORM_ORIGIN/usage"
         const val TOP_UP_URL = "$DEEPSEEK_PLATFORM_ORIGIN/top_up"

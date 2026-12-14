@@ -1172,7 +1172,7 @@ class EnvManager(
 
     companion object {
         const val BUNDLED_ENV_MANIFEST_ASSET = "env/bundle-manifest.json"
-        const val TARGET_DSH_VERSION = "0.3.0-rc.1"
+        const val TARGET_DSH_VERSION = "0.3.0-rc.2"
         const val MIN_NODE_VERSION = "24.22.3"
         const val CURRENT_SESSION_FORMAT_VERSION = 4
         const val MAX_SUPPORTED_SESSION_FORMAT_VERSION = 10

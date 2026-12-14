@@ -282,8 +282,33 @@ class RuntimeSessionCoordinator(
             }
             runCatching { runtimeController.reloadSettings() }
             refreshApiKeyMaskInternal()
+            val runtimeRunning = isRuntimeUsable()
+            if (runtimeRunning && !_streaming.value) {
+                // Restart DSH cleanly so dshn-providers.patch.yml (default acp route) and
+                // process.env.DEEPSEEK_API_KEY take effect immediately alongside hot-reloaded .credentials.yaml.
+                runCatching { runtimeController.restartRuntime() }
+            }
             withContext(Dispatchers.Main) {
-                banner(if (key.isBlank()) t("API Key 已清除", "API key cleared") else t("API Key 已加密保存", "API key saved (encrypted)"))
+                when {
+                    runtimeRunning && _streaming.value -> banner(
+                        t(
+                            "API Key 已保存，请等待本轮结束或重启运行环境生效",
+                            "API key saved. Wait for the active turn or restart runtime to apply."
+                        ),
+                        BannerAction.RESTART_RUNTIME
+                    )
+                    runtimeRunning -> banner(
+                        if (key.isBlank()) {
+                            t("API Key 已清除，正在刷新运行环境", "API key cleared; refreshing runtime")
+                        } else {
+                            t("API Key 已加密保存，正在刷新运行环境", "API key saved; refreshing runtime")
+                        }
+                    )
+                    else -> banner(
+                        if (key.isBlank()) t("API Key 已清除", "API key cleared")
+                        else t("API Key 已加密保存", "API key saved (encrypted)")
+                    )
+                }
                 onResult(true)
                 if (autoStartRuntime && key.isNotBlank() &&
                     settingsStore.current().onboardingCompleted &&
@@ -652,6 +677,9 @@ class RuntimeSessionCoordinator(
                             var note: String? = null
                             var noteIsError = false
                             if (!ev.errorMessage.isNullOrBlank()) {
+                                val isAccountAuthRequired = ev.errorMessage.contains("Sign in to DeepSeek to use the account provider", ignoreCase = true) ||
+                                    ev.errorMessage.contains("ACCOUNT_SIGN_IN_REQUIRED", ignoreCase = true) ||
+                                    ev.errorMessage.contains("ACCOUNT_TOKEN_INVALID", ignoreCase = true)
                                 val msg = when {
                                     ev.errorMessage.startsWith("[CONTENT_REFUSED]") -> t(
                                         "内容安全拒绝：${ev.errorMessage.removePrefix("[CONTENT_REFUSED]").trim()}",
@@ -660,6 +688,31 @@ class RuntimeSessionCoordinator(
                                     ev.errorMessage.startsWith("[PROMPT_IDLE_TIMEOUT]") -> t(
                                         "长时间无新输出已自动停止本轮，可点击重试继续。",
                                         "Stopped automatically after an extended period with no updates. Tap Retry to continue."
+                                    )
+                                    isAccountAuthRequired && settingsStore.hasApiKey.value -> {
+                                        val fallback = findOfficialApiKeyFallbackChoice(_configOptions.value)
+                                        if (fallback != null) {
+                                            setConfigOption(fallback.first, fallback.second.value)
+                                            t(
+                                                "DeepSeek 账号已过期，已自动切换至官方 API Key（${fallback.second.name}），请点击重试继续。",
+                                                "DeepSeek account session expired; switched to Official API Key (${fallback.second.name}). Tap Retry to continue."
+                                            )
+                                        } else {
+                                            scope.launch(Dispatchers.IO) {
+                                                runCatching { settingsStore.ensureContainerConfigSynced() }
+                                                if (!_streaming.value) {
+                                                    runCatching { runtimeController.restartRuntime() }
+                                                }
+                                            }
+                                            t(
+                                                "DeepSeek 账号已过期，正在刷新运行环境切换至官方 API Key，请稍后重试。",
+                                                "DeepSeek account session expired; refreshing runtime to switch to Official API Key. Please retry shortly."
+                                            )
+                                        }
+                                    }
+                                    isAccountAuthRequired -> t(
+                                        "DeepSeek 官方账号登录已过期，请前往「设置 → 模型与 API Key」重新登录，或配置官方 API Key。",
+                                        "DeepSeek account session expired. Sign in again under Settings → Model & API Key, or set an official API key."
                                     )
                                     else -> t("本轮出错：${ev.errorMessage}", "Prompt error: ${ev.errorMessage}")
                                 }
@@ -926,11 +979,12 @@ class RuntimeSessionCoordinator(
         val res = runtimeController.newSession(cwd)
         val sid = res["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty()
         check(sid.isNotBlank()) { "Empty sessionId from session/new" }
-        val cfg = runCatching {
+        val rawCfg = runCatching {
             res["configOptions"]?.let { el ->
                 json.decodeFromJsonElement(ListSerializer(AcpConfigOption.serializer()), el)
             }
         }.getOrNull().orEmpty()
+        val cfg = maybeAutoSwitchFromExpiredAccountRoute(sid, rawCfg)
         invalidateContextInspect()
         if (!preserveVisibleMessages) {
             clearFastChatState(cancelActive = true)
@@ -1054,11 +1108,12 @@ class RuntimeSessionCoordinator(
         }
         val sid = res["sessionId"]?.jsonPrimitive?.contentOrNull ?: sessionId
         val alreadyActive = res["alreadyActive"]?.jsonPrimitive?.booleanOrNull == true
-        val cfg = runCatching {
+        val rawCfg = runCatching {
             res["configOptions"]?.let { el ->
                 json.decodeFromJsonElement(ListSerializer(AcpConfigOption.serializer()), el)
             }
         }.getOrNull().orEmpty()
+        val cfg = maybeAutoSwitchFromExpiredAccountRoute(sid, rawCfg)
         val preservedFastMessages = if (preserveVisibleMessages) _messages.value else emptyList()
         invalidateContextInspect()
         if (!preserveVisibleMessages) {
@@ -1810,6 +1865,21 @@ class RuntimeSessionCoordinator(
      * complete option list after the change, or `null` when nothing was applied (failure, chat
      * switched meanwhile, or no attached writable chat).
      */
+    private suspend fun maybeAutoSwitchFromExpiredAccountRoute(
+        sessionId: String,
+        cfg: List<AcpConfigOption>
+    ): List<AcpConfigOption> {
+        if (settingsStore.hasDeepSeekAccount.value || !settingsStore.hasApiKey.value) return cfg
+        val fallback = findOfficialApiKeyFallbackChoice(cfg) ?: return cfg
+        val updated = runCatching {
+            val raw = runtimeController.setConfigOption(sessionId, fallback.first, fallback.second.value)
+            json.decodeFromString<List<AcpConfigOption>>(raw)
+        }.getOrNull()
+        return if (!updated.isNullOrEmpty()) updated else cfg.map {
+            if (it.id == fallback.first) it.copy(currentValue = fallback.second.value) else it
+        }
+    }
+
     fun setConfigOption(
         configId: String,
         value: String,

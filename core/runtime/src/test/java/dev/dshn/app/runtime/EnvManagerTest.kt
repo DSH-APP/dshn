@@ -23,7 +23,7 @@ class EnvManagerTest {
         File(rootfs, "opt/node24/bin/node").apply { parentFile!!.mkdirs(); writeText("#!/bin/sh\n") }
         File(rootfs, "opt/node24/lib/node_modules/@deepseek-ai/dsh/package.json").apply {
             parentFile!!.mkdirs()
-            writeText("""{"version":"0.3.0-rc.1"}""")
+            writeText("""{"version":"0.3.0-rc.2"}""")
         }
         File(rootfs, "etc/resolv.conf").apply {
             parentFile!!.mkdirs()
@@ -47,7 +47,7 @@ class EnvManagerTest {
 
         val manifest = env.ensureRuntimeAssets()
         assertTrue(manifest.rootfsReady)
-        assertEquals("0.3.0-rc.1", manifest.dshVersion)
+        assertEquals("0.3.0-rc.2", manifest.dshVersion)
         assertTrue(EnvManager.isNodeVersionCompatible("v24.22.3"))
         assertTrue(EnvManager.isNodeVersionCompatible("v24.23.0"))
         assertFalse(EnvManager.isNodeVersionCompatible("v24.22.2"))
@@ -56,7 +56,7 @@ class EnvManagerTest {
         assertFalse(EnvManager.isNodeVersionCompatible("v26.13.0"))
         assertTrue(EnvManager.isNodeVersionCompatible("v26.13.1"))
         assertTrue(EnvManager.isNodeVersionCompatible("v27.0.0"))
-        assertTrue(EnvManager.isDshVersionAtTarget("0.3.0-rc.1"))
+        assertTrue(EnvManager.isDshVersionAtTarget("0.3.0-rc.2"))
         assertTrue(EnvManager.isDshVersionAtTarget("0.3.0-rc.2"))
         assertTrue(EnvManager.isDshVersionAtTarget("0.3.0"))
         assertFalse(EnvManager.isDshVersionAtTarget("0.3.0-alpha.1"))
@@ -106,18 +106,18 @@ class EnvManagerTest {
             commandRunner = { _, _ -> ContainerLauncher.Result(0, "PTY_LOAD_OK\nv24.22.3", "") },
             longCommandRunner = { exe, args, _ ->
                 assertEquals("/opt/node24/bin/npm", exe)
-                assertTrue(args.contains("@deepseek-ai/dsh@0.3.0-rc.1"))
+                assertTrue(args.contains("@deepseek-ai/dsh@0.3.0-rc.2"))
                 assertTrue(args.any { it.startsWith("--allow-scripts=") })
-                pkgJson.writeText("""{"version":"0.3.0-rc.1"}""")
+                pkgJson.writeText("""{"version":"0.3.0-rc.2"}""")
                 ContainerLauncher.Result(0, "added 1 package", "")
             }
         )
 
-        val res = env.upgradeDshToVersion("0.3.0-rc.1")
+        val res = env.upgradeDshToVersion("0.3.0-rc.2")
         assertTrue(res.isSuccess)
         val report = res.getOrThrow()
         assertEquals("0.2.2-rc.5", report.previousVersion)
-        assertEquals("0.3.0-rc.1", report.installedVersion)
+        assertEquals("0.3.0-rc.2", report.installedVersion)
         assertTrue(report.selfTestPassed)
         assertTrue(!report.snapshotId.isNullOrBlank())
     }

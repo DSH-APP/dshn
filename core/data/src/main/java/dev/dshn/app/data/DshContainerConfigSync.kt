@@ -26,6 +26,7 @@ object DshContainerConfigSync {
     const val CREDENTIALS_YAML_NAME = ".credentials.yaml"
     const val PROVIDERS_PATCH_NAME = "dshn-providers.patch.yml"
 
+    const val OFFICIAL_API_KEY_ENV_REF = "DEEPSEEK_API_KEY"
     const val RECORD_ACCOUNT_DEFAULT = "deepseek-account-platform/default"
     const val RECORD_ACCOUNT_DEVICE = "deepseek-account-platform/device"
     const val LOOPBACK_PLACEHOLDER_API_KEY = "dshn-local"
@@ -56,14 +57,21 @@ object DshContainerConfigSync {
 
     /**
      * Renders `/root/.dsh/.credentials.yaml` matching `@deepseek-ai/dsh-credentials-local` schema.
+     * Includes `DEEPSEEK_API_KEY` when [officialApiKey] is non-blank so `dsh-credentials-local`
+     * hot-reloads official API key edits without waiting for a container environment restart.
      */
     fun renderCredentialsYaml(
         grant: DeepSeekAccountGrant?,
         deviceId: String?,
         providers: List<ThirdPartyProviderConfig>,
-        thirdPartyApiKeys: Map<String, String>
+        thirdPartyApiKeys: Map<String, String>,
+        officialApiKey: String? = null
     ): String {
         val refs = linkedMapOf<String, String>()
+        val cleanOfficialKey = officialApiKey?.trim().orEmpty()
+        if (cleanOfficialKey.isNotEmpty()) {
+            refs[OFFICIAL_API_KEY_ENV_REF] = cleanOfficialKey
+        }
         val knownProviderIds = providers.map { it.id }.toSet()
         for ((providerId, key) in thirdPartyApiKeys.entries.sortedBy { it.key }) {
             val trimmed = key.trim()
@@ -315,14 +323,16 @@ object DshContainerConfigSync {
         hasOfficialApiKey: Boolean,
         grant: DeepSeekAccountGrant?,
         deviceId: String?,
-        thirdPartyApiKeys: Map<String, String>
+        thirdPartyApiKeys: Map<String, String>,
+        officialApiKey: String? = null
     ) {
         dshHomeDir.mkdirs()
         val credsYaml = renderCredentialsYaml(
             grant = grant,
             deviceId = deviceId,
             providers = settings.thirdPartyProviders,
-            thirdPartyApiKeys = thirdPartyApiKeys
+            thirdPartyApiKeys = thirdPartyApiKeys,
+            officialApiKey = officialApiKey
         )
         val credsFile = File(dshHomeDir, CREDENTIALS_YAML_NAME)
         atomicWriteOwnerOnly(credsFile, credsYaml)

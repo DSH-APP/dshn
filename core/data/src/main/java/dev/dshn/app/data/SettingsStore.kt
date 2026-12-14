@@ -368,7 +368,8 @@ class SettingsStore(
                 hasOfficialApiKey = _hasApiKey.value,
                 grant = grant,
                 deviceId = deviceId,
-                thirdPartyApiKeys = loadThirdPartyApiKeys()
+                thirdPartyApiKeys = loadThirdPartyApiKeys(),
+                officialApiKey = getApiKey()
             )
         }
     }

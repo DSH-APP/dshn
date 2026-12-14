@@ -31,6 +31,8 @@ class DshContainerConfigSyncTest {
         assertTrue(store.hasApiKey.value)
         assertTrue(store.hasAnyModelCredential.value)
         assertEquals("sk-official-deepseek-9999", store.getApiKey())
+        val credsWithOfficial = File(tmp.root, "linux/ubuntu/root/.dsh/${DshContainerConfigSync.CREDENTIALS_YAML_NAME}").readText()
+        assertTrue(credsWithOfficial.contains("DEEPSEEK_API_KEY: \"sk-official-deepseek-9999\""))
 
         // 2. DeepSeek Official Account OAuth grant
         val deviceId = store.getOrCreateDeepSeekDeviceId()
@@ -87,6 +89,7 @@ class DshContainerConfigSyncTest {
         val patchText = File(dshDir, DshContainerConfigSync.PROVIDERS_PATCH_NAME).readText()
 
         assertTrue(credsText.startsWith("version: 1\n"))
+        assertFalse(credsText.contains("DEEPSEEK_API_KEY"))
         assertTrue(credsText.contains(thirdPartyApiKeyEnvRef(pid)))
         assertFalse(credsText.contains(DshContainerConfigSync.RECORD_ACCOUNT_DEFAULT))
         assertTrue(patchText.contains("- id: llm-pi-ai"))
