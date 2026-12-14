@@ -9,6 +9,7 @@ import dev.dshn.app.acp.AcpClient
 import dev.dshn.app.acp.AcpConfigOption
 import dev.dshn.app.acp.AttachmentImageRefs
 import dev.dshn.app.acp.AcpException
+import dev.dshn.app.acp.AcpPromptTimeoutException
 import dev.dshn.app.acp.McpServerConfig
 import dev.dshn.app.acp.PermissionOutcome
 import dev.dshn.app.acp.PermissionRequest
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -129,6 +131,7 @@ class RuntimeSupervisor(
     private val crashRestartCount = AtomicInteger(0)
 
     private val activePrompts = ConcurrentHashMap<String, String>() // requestId -> sessionId
+    private val pendingQuestionSessions = ConcurrentHashMap<String, String>() // questionRequestId -> sessionId
     private val liveAcpSessions = ConcurrentHashMap<String, List<AcpConfigOption>>() // sessionId -> latest configOptions
     private val pendingPermissions = ConcurrentHashMap<String, CompletableDeferred<PermissionOutcome>>()
     private val stopRequested = AtomicBoolean(false)
@@ -167,9 +170,18 @@ class RuntimeSupervisor(
             bridgeClient.events.collect { ev ->
                 when (ev) {
                     is BridgeEvent.QuestionRequested -> {
+                        val qSid = ev.request.sessionId.orEmpty()
+                        if (qSid.isNotEmpty()) {
+                            pendingQuestionSessions[ev.request.requestId] = qSid
+                            acpClient?.setSessionWaitingForUser(qSid, waiting = true)
+                        }
                         sink.onQuestionRequested(json.encodeToString(ev.request))
                     }
                     is BridgeEvent.QuestionCancelled -> {
+                        val qSid = pendingQuestionSessions.remove(ev.requestId) ?: ev.sessionId.orEmpty()
+                        if (qSid.isNotEmpty()) {
+                            acpClient?.setSessionWaitingForUser(qSid, waiting = false)
+                        }
                         sink.onQuestionCancelled(ev.requestId, ev.sessionId)
                     }
                 }
@@ -404,6 +416,7 @@ class RuntimeSupervisor(
                 // Notify any active turns that tool execution outcome is unknown
                 val interruptedSessions = activePrompts.values.distinct()
                 activePrompts.clear()
+                pendingQuestionSessions.clear()
                 updateWakeLock()
                 cancelAllPendingPermissions()
                 for (sid in interruptedSessions) {
@@ -734,10 +747,18 @@ class RuntimeSupervisor(
                 sink.onPromptCompleted(requestId, sessionId, res.stopReason, null)
             } catch (t: Throwable) {
                 val rawMsg = t.message ?: "Prompt failed"
-                val formatted = if ((t is AcpException && t.isContentRefused) || AcpClient.isContentRefusedMessage(rawMsg)) {
-                    "[CONTENT_REFUSED] $rawMsg"
-                } else {
-                    rawMsg
+                val isIdleTimeout = t is AcpPromptTimeoutException || t is TimeoutCancellationException
+                if (isIdleTimeout) {
+                    // Actively cancel the stalled turn in DSH so the session is never left stuck
+                    // returning "Invalid params: a prompt is already in flight for this session".
+                    runCatching { c.cancel(sessionId) }
+                    appendLog("[acp] prompt idle-timeout for $sessionId ($rawMsg); sent session/cancel")
+                }
+                val formatted = when {
+                    isIdleTimeout -> "[PROMPT_IDLE_TIMEOUT] $rawMsg"
+                    (t is AcpException && t.isContentRefused) || AcpClient.isContentRefusedMessage(rawMsg) ->
+                        "[CONTENT_REFUSED] $rawMsg"
+                    else -> rawMsg
                 }
                 sink.onPromptCompleted(requestId, sessionId, null, formatted)
             } finally {
@@ -845,6 +866,10 @@ class RuntimeSupervisor(
     }
 
     suspend fun replyQuestion(requestId: String, answersJson: String, cancelled: Boolean) {
+        val qSid = pendingQuestionSessions.remove(requestId)
+        if (!qSid.isNullOrEmpty()) {
+            acpClient?.setSessionWaitingForUser(qSid, waiting = false)
+        }
         val answers = if (cancelled || answersJson.isBlank()) {
             emptyList()
         } else {

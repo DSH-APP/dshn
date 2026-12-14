@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -67,6 +69,7 @@ import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.chunkTextForCompose
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
@@ -645,22 +648,43 @@ private fun ToolStatusGlyph(status: DshnToolStatus) {
 private fun ToolDetailBox(label: String, text: String) {
     val semantic = LocalDshnColors.current
     val cs = MaterialTheme.colorScheme
+    val chunks = remember(text) { chunkTextForCompose(text, maxChunkChars = 2_400) }
     Text(text = label, style = DshnType.LabelSmall, color = cs.onSurfaceVariant)
     Surface(
         shape = DshnShape.S,
         color = semantic.codeBg,
         modifier = Modifier.fillMaxWidth()
     ) {
-        SelectionContainer {
-            Text(
-                text = text,
+        if (chunks.size <= 1) {
+            SelectionContainer {
+                Text(
+                    text = text,
+                    modifier = Modifier
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                    style = DshnType.CodeSmall,
+                    color = cs.onSurface
+                )
+            }
+        } else {
+            LazyColumn(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(10.dp),
-                style = DshnType.CodeSmall,
-                color = cs.onSurface
-            )
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                itemsIndexed(chunks, key = { idx, _ -> idx }) { _, chunk ->
+                    SelectionContainer {
+                        Text(
+                            text = chunk,
+                            style = DshnType.CodeSmall,
+                            color = cs.onSurface
+                        )
+                    }
+                }
+            }
         }
     }
 }

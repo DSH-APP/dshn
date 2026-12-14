@@ -6,17 +6,17 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -289,10 +293,13 @@ fun MarkdownText(
         for (block in blocks) {
             when (block) {
                 is MdBlock.Paragraph -> {
-                    val annotated = remember(block.text, inlineCodeBg, linkColor) {
-                        inlineMarkdown(block.text, inlineCodeBg, linkColor)
+                    val chunks = remember(block.text) { chunkTextForCompose(block.text, maxChunkChars = 4_000) }
+                    for (chunk in chunks) {
+                        val annotated = remember(chunk, inlineCodeBg, linkColor) {
+                            inlineMarkdown(chunk, inlineCodeBg, linkColor)
+                        }
+                        Text(annotated, style = style, color = color)
                     }
-                    Text(annotated, style = style, color = color)
                 }
                 is MdBlock.Heading -> {
                     val annotated = remember(block.text, inlineCodeBg, linkColor) {
@@ -324,22 +331,35 @@ fun MarkdownText(
                     }
                 }
                 is MdBlock.Quote -> {
-                    val annotated = remember(block.text, inlineCodeBg, linkColor) {
-                        inlineMarkdown(block.text, inlineCodeBg, linkColor)
-                    }
-                    Row(Modifier.height(IntrinsicSize.Min)) {
-                        Box(
-                            Modifier
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .background(semantic.thinkingBar, RoundedCornerShape(2.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            annotated,
-                            style = style,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    val chunks = remember(block.text) { chunkTextForCompose(block.text, maxChunkChars = 4_000) }
+                    val barColor = semantic.thinkingBar
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val barW = 3.dp.toPx()
+                                val r = 2.dp.toPx()
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset.Zero,
+                                    size = Size(barW, size.height),
+                                    cornerRadius = CornerRadius(r, r)
+                                )
+                            }
+                            .padding(start = 13.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (chunk in chunks) {
+                                val annotated = remember(chunk, inlineCodeBg, linkColor) {
+                                    inlineMarkdown(chunk, inlineCodeBg, linkColor)
+                                }
+                                Text(
+                                    annotated,
+                                    style = style,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
                 is MdBlock.Code -> CodeBlock(block.lang, block.code, onCopyCode)
@@ -381,18 +401,40 @@ fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
                     )
                 }
             }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-            ) {
-                Text(
-                    code,
-                    style = DshnType.CodeSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    softWrap = false
-                )
+            val codeChunks = remember(code) { chunkTextForCompose(code, maxChunkChars = 4_000) }
+            if (codeChunks.size <= 1) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                ) {
+                    Text(
+                        code,
+                        style = DshnType.CodeSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        softWrap = false
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    itemsIndexed(codeChunks, key = { idx, _ -> idx }) { _, chunk ->
+                        Box(Modifier.horizontalScroll(rememberScrollState())) {
+                            Text(
+                                chunk,
+                                style = DshnType.CodeSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
     }

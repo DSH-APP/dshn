@@ -9,17 +9,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -39,6 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +56,7 @@ import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.chunkTextForCompose
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.HighFrameRateEffect
 import dev.dshn.core.ui.motion.MotionMath
@@ -299,25 +304,55 @@ fun DshnThinkingBlock(
                 if (expanded) {
                     Spacer(Modifier.height(DshnSpace.X2))
                     if (thinking.isNotEmpty()) {
-                        Row(
+                        val barColor = if (live) palette.think else semantic.thinkingBar
+                        val chunks = remember(thinking) { chunkTextForCompose(thinking, maxChunkChars = 1_600) }
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(IntrinsicSize.Min)
+                                .drawBehind {
+                                    val barW = 2.dp.toPx()
+                                    val r = 1.dp.toPx()
+                                    drawRoundRect(
+                                        color = barColor,
+                                        topLeft = Offset.Zero,
+                                        size = Size(barW, size.height),
+                                        cornerRadius = CornerRadius(r, r)
+                                    )
+                                }
+                                .padding(start = 12.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(if (live) palette.think else semantic.thinkingBar)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            SelectionContainer {
-                                Text(
-                                    text = thinking,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            if (chunks.size <= 1) {
+                                SelectionContainer {
+                                    Text(
+                                        text = chunks.firstOrNull().orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                val listState = rememberLazyListState()
+                                LaunchedEffect(live, chunks.size) {
+                                    if (live && chunks.isNotEmpty()) {
+                                        listState.scrollToItem(chunks.lastIndex)
+                                    }
+                                }
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 320.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    itemsIndexed(chunks, key = { idx, _ -> idx }) { _, chunk ->
+                                        SelectionContainer {
+                                            Text(
+                                                text = chunk,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else if (live) {

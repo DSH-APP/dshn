@@ -447,6 +447,31 @@ class RuntimeSessionCoordinator(
                 val wasUnusable = lastState != null &&
                     lastState != RuntimeLifecycleState.HEALTHY &&
                     lastState != RuntimeLifecycleState.DEGRADED
+                if (nowUsable && (lastState == null || wasUnusable)) {
+                    scope.launch {
+                        val occupied = runCatching { runtimeController.getStatusSnapshot()?.occupiedSessions }.getOrNull().orEmpty()
+                        if (occupied.isNotEmpty()) {
+                            var hydrated = false
+                            for (occSid in occupied) {
+                                if (streamingSessions.add(occSid)) {
+                                    hydrated = true
+                                }
+                            }
+                            val activeSid = _activeSessionId.value
+                            if (activeSid != null && activeSid in occupied && currentAssistantMsgId == null) {
+                                resumedMidStream.add(activeSid)
+                                val assistantId = "asst-${UUID.randomUUID()}"
+                                currentStreamSessionId = activeSid
+                                currentAssistantMsgId = assistantId
+                                appendMessage(UiChatMessage(assistantId, "assistant", isStreaming = true))
+                                hydrated = true
+                            }
+                            if (hydrated) {
+                                syncActiveStreamingFlag()
+                            }
+                        }
+                    }
+                }
                 if (nowUsable && (wasUnusable || restartAdvanced) &&
                     !_sessionAttached.value &&
                     !_sessionBusy.value &&
@@ -580,6 +605,24 @@ class RuntimeSessionCoordinator(
                         syncPendingDialogs()
                     }
                     is RuntimeCallbackEvent.PromptCompleted -> {
+                        val isAlreadyInFlight = ev.errorMessage?.contains("already in flight", ignoreCase = true) == true
+                        if (isAlreadyInFlight) {
+                            // Another prompt is still actively executing on DSH for this session.
+                            // Keep streaming state active so the Stop button stays visible and never
+                            // discard the live stream buffer or deadlock the user.
+                            streamingSessions.add(ev.sessionId)
+                            resumedMidStream.add(ev.sessionId)
+                            syncActiveStreamingFlag()
+                            if (ev.sessionId == _activeSessionId.value) {
+                                val msg = t(
+                                    "上一轮对话仍在后台执行，已切换为停止按钮；可等待完成，或点停止后再发送新消息。",
+                                    "A previous turn is still running for this chat. Wait for it to finish, or tap Stop before sending a new message."
+                                )
+                                _interruptedTurnBanner.value = msg
+                                appendSystemMessage(msg, isError = true)
+                            }
+                            return@collect
+                        }
                         if (ev.errorMessage.isNullOrBlank() && ev.stopReason != "cancelled") {
                             speedTracker.onTurnCompleted(ev.sessionId)
                         } else {
@@ -609,13 +652,16 @@ class RuntimeSessionCoordinator(
                             var note: String? = null
                             var noteIsError = false
                             if (!ev.errorMessage.isNullOrBlank()) {
-                                val msg = if (ev.errorMessage.startsWith("[CONTENT_REFUSED]")) {
-                                    t(
+                                val msg = when {
+                                    ev.errorMessage.startsWith("[CONTENT_REFUSED]") -> t(
                                         "内容安全拒绝：${ev.errorMessage.removePrefix("[CONTENT_REFUSED]").trim()}",
                                         "Content safety refusal: ${ev.errorMessage.removePrefix("[CONTENT_REFUSED]").trim()}"
                                     )
-                                } else {
-                                    t("本轮出错：${ev.errorMessage}", "Prompt error: ${ev.errorMessage}")
+                                    ev.errorMessage.startsWith("[PROMPT_IDLE_TIMEOUT]") -> t(
+                                        "长时间无新输出已自动停止本轮，可点击重试继续。",
+                                        "Stopped automatically after an extended period with no updates. Tap Retry to continue."
+                                    )
+                                    else -> t("本轮出错：${ev.errorMessage}", "Prompt error: ${ev.errorMessage}")
                                 }
                                 _interruptedTurnBanner.value = msg
                                 note = msg
@@ -1040,6 +1086,10 @@ class RuntimeSessionCoordinator(
         }
         if (sid !in settingsStore.current().archivedSessionIds) {
             settingsStore.update { it.copy(selectedSessionId = sid) }
+        }
+        val freshOccupied = runCatching { runtimeController.getStatusSnapshot()?.occupiedSessions }.getOrNull().orEmpty()
+        if (sid in freshOccupied) {
+            streamingSessions.add(sid)
         }
         if (sid in streamingSessions && currentAssistantMsgId == null) {
             resumedMidStream.add(sid)
@@ -2250,6 +2300,21 @@ class RuntimeSessionCoordinator(
         }
         scope.launch {
             runCatching { runtimeController.cancelPrompt(sid) }
+            // Safety unlock: if the in-flight prompt was orphaned outside activePrompts (or already
+            // finished before cancel reached DSH), release streaming state cleanly after a short grace period.
+            delay(3_000)
+            if (sid in streamingSessions) {
+                val occupied = runCatching { runtimeController.getStatusSnapshot()?.occupiedSessions }.getOrNull()
+                if (occupied != null && sid !in occupied) {
+                    streamingSessions.remove(sid)
+                    resumedMidStream.remove(sid)
+                    if (currentStreamSessionId == sid) finalizeStreamingMessage()
+                    syncActiveStreamingFlag()
+                    if (sid == _activeSessionId.value) {
+                        runCatching { loadSurfaceHistoryIntoChat(sid) }
+                    }
+                }
+            }
         }
     }
 
@@ -2439,22 +2504,30 @@ class RuntimeSessionCoordinator(
             return
         }
         if (type in setOf("agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update") &&
-            currentAssistantMsgId == null && activeSid != null && activeSid in streamingSessions
+            activeSid != null
         ) {
-            val assistantId = "asst-${UUID.randomUUID()}"
-            currentStreamSessionId = activeSid
-            currentAssistantMsgId = assistantId
-            streamTextBuf.clear()
-            streamThinkBuf.clear()
-            streamThinkingStartedAtMs = 0L
-            streamThinkingFinishedAtMs = 0L
-            streamImages.clear()
-            streamTools.clear()
-            streamFlushJob?.cancel()
-            streamFlushJob = null
-            streamFlushDirty = false
-            streamFirstChunkEmitted = false
-            appendMessage(UiChatMessage(assistantId, "assistant", isStreaming = true))
+            if (activeSid !in streamingSessions) {
+                // Live stream updates arrived after a UI process restart or reconnect before status sync.
+                streamingSessions.add(activeSid)
+                resumedMidStream.add(activeSid)
+                syncActiveStreamingFlag()
+            }
+            if (currentAssistantMsgId == null) {
+                val assistantId = "asst-${UUID.randomUUID()}"
+                currentStreamSessionId = activeSid
+                currentAssistantMsgId = assistantId
+                streamTextBuf.clear()
+                streamThinkBuf.clear()
+                streamThinkingStartedAtMs = 0L
+                streamThinkingFinishedAtMs = 0L
+                streamImages.clear()
+                streamTools.clear()
+                streamFlushJob?.cancel()
+                streamFlushJob = null
+                streamFlushDirty = false
+                streamFirstChunkEmitted = false
+                appendMessage(UiChatMessage(assistantId, "assistant", isStreaming = true))
+            }
         }
         when (type) {
             "agent_message_chunk" -> {

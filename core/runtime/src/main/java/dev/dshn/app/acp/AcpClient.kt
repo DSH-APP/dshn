@@ -1,12 +1,16 @@
 package dev.dshn.app.acp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -167,14 +171,43 @@ class AcpClient(
     private val onPermissionRequest: suspend (PermissionRequest) -> PermissionOutcome,
     private val onStreamDegraded: ((badLines: Int, sample: String) -> Unit)? = null,
     private val onStreamClosed: ((Throwable?) -> Unit)? = null,
-    private val onSessionUpdate: ((SessionUpdate) -> Unit)? = null
+    private val onSessionUpdate: ((SessionUpdate) -> Unit)? = null,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
     private val nextId = AtomicLong(1)
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
+    private val lastSessionActivityMs = ConcurrentHashMap<String, Long>()
+    private val activeUserWaitCounts = ConcurrentHashMap<String, AtomicInteger>()
     private val _updates = MutableSharedFlow<SessionUpdate>(extraBufferCapacity = 4096)
     val updates: SharedFlow<SessionUpdate> = _updates
+
+    /** Records live progress for [sessionId] so long-running turns stay alive while streaming or running tools. */
+    fun touchSessionActivity(sessionId: String) {
+        if (sessionId.isNotEmpty()) {
+            lastSessionActivityMs[sessionId] = clockMs()
+        }
+    }
+
+    /** Marks a session as waiting for user input (permission approval / ask_user_question) so idle timeout pauses. */
+    fun setSessionWaitingForUser(sessionId: String, waiting: Boolean) {
+        if (sessionId.isEmpty()) return
+        touchSessionActivity(sessionId)
+        val counter = activeUserWaitCounts.computeIfAbsent(sessionId) { AtomicInteger(0) }
+        if (waiting) {
+            counter.incrementAndGet()
+        } else {
+            val next = counter.decrementAndGet()
+            if (next <= 0) {
+                counter.set(0)
+                activeUserWaitCounts.remove(sessionId, counter)
+            }
+        }
+    }
+
+    private fun isSessionPausedForUser(sessionId: String): Boolean =
+        (activeUserWaitCounts[sessionId]?.get() ?: 0) > 0
 
     private val consecutiveBadLines = AtomicInteger(0)
     @Volatile var totalBadLines: Int = 0
@@ -237,6 +270,7 @@ class AcpClient(
                 val params = msg["params"]?.jsonObject ?: return
                 val sessionId = params["sessionId"]?.jsonPrimitive?.content ?: ""
                 val update = params["update"]?.jsonObject ?: return
+                touchSessionActivity(sessionId)
                 val parsed = parseUpdate(sessionId, update)
                 // Dispatch synchronously in stdout read order BEFORE any subsequent JSON-RPC
                 // response (e.g. session/prompt completion) can be read and delivered.
@@ -337,10 +371,13 @@ class AcpClient(
             title = toolCall?.get("title")?.jsonPrimitive?.content,
             options = options,
         )
+        setSessionWaitingForUser(req.sessionId, waiting = true)
         val outcome = try {
             onPermissionRequest(req)
         } catch (_: Exception) {
             PermissionOutcome(optionId = "", cancelled = true)
+        } finally {
+            setSessionWaitingForUser(req.sessionId, waiting = false)
         }
         send(buildJsonObject {
             put("jsonrpc", "2.0")
@@ -382,13 +419,87 @@ class AcpClient(
             pending.remove(id)
             throw AcpException("ACP write failed: ${t.message}")
         }
-        val resp = withTimeout(timeoutMs) { deferred.await() }
+        val resp = try {
+            withTimeout(timeoutMs) { deferred.await() }
+        } finally {
+            pending.remove(id)
+        }
         resp["error"]?.let { errEl ->
             val errObj = errEl.jsonObject
             val code = errObj["code"]?.jsonPrimitive?.intOrNull
             throw AcpException(describeRpcError(errObj), code)
         }
         return resp["result"]?.jsonObject ?: buildJsonObject {}
+    }
+
+    /**
+     * Awaits a long-running `session/prompt` response using an activity-reset idle timeout instead
+     * of a fixed wall-clock limit, so deep reasoning turns and multi-step tool runs keep running
+     * as long as `session/update` events arrive or user input is being awaited.
+     */
+    private suspend fun requestPromptWithIdleTimeout(
+        sessionId: String,
+        params: JsonObject,
+        idleTimeoutMs: Long,
+        pollIntervalMs: Long
+    ): JsonObject {
+        if (isClosed) throw AcpException("ACP stream closed")
+        val id = nextId.getAndIncrement()
+        val deferred = CompletableDeferred<JsonObject>()
+        pending[id] = deferred
+        touchSessionActivity(sessionId)
+        try {
+            send(buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", id)
+                put("method", "session/prompt")
+                put("params", params)
+            })
+        } catch (t: Throwable) {
+            pending.remove(id)
+            throw AcpException("ACP write failed: ${t.message}")
+        }
+        val effectiveIdleMs = idleTimeoutMs.coerceAtLeast(1L)
+        val effectivePollMs = pollIntervalMs.coerceIn(10L, effectiveIdleMs)
+        var resp: JsonObject? = null
+        try {
+            while (resp == null) {
+                val waitSliceMs = if (isSessionPausedForUser(sessionId)) {
+                    touchSessionActivity(sessionId)
+                    effectivePollMs
+                } else {
+                    val last = lastSessionActivityMs[sessionId] ?: clockMs()
+                    val elapsed = (clockMs() - last).coerceAtLeast(0L)
+                    val remaining = effectiveIdleMs - elapsed
+                    if (remaining <= 0L) {
+                        throw AcpPromptTimeoutException(sessionId, effectiveIdleMs)
+                    }
+                    minOf(remaining, effectivePollMs)
+                }
+                val candidate = try {
+                    withTimeoutOrNull(waitSliceMs) { deferred.await() }
+                } catch (ce: CancellationException) {
+                    if (isClosed && coroutineContext.isActive) {
+                        throw AcpException("ACP stream closed")
+                    }
+                    throw ce
+                }
+                if (candidate != null) {
+                    resp = candidate
+                } else if (isClosed) {
+                    throw AcpException("ACP stream closed")
+                }
+            }
+        } finally {
+            pending.remove(id)
+        }
+        val finalResp = resp!!
+        finalResp["error"]?.let { errEl ->
+            val errObj = errEl.jsonObject
+            val code = errObj["code"]?.jsonPrimitive?.intOrNull
+            throw AcpException(describeRpcError(errObj), code)
+        }
+        return finalResp["result"]?.jsonObject ?: buildJsonObject {}
     }
 
     private fun notify(method: String, params: JsonObject) {
@@ -448,33 +559,47 @@ class AcpClient(
         )
     }
 
-    suspend fun prompt(sessionId: String, text: String): PromptResult =
-        prompt(sessionId, listOf(PromptBlock.Text(text)))
+    suspend fun prompt(
+        sessionId: String,
+        text: String,
+        idleTimeoutMs: Long = DEFAULT_PROMPT_IDLE_TIMEOUT_MS,
+        pollIntervalMs: Long = DEFAULT_PROMPT_POLL_INTERVAL_MS
+    ): PromptResult = prompt(sessionId, listOf(PromptBlock.Text(text)), idleTimeoutMs, pollIntervalMs)
 
-    suspend fun prompt(sessionId: String, blocks: List<PromptBlock>): PromptResult {
-        val r = request("session/prompt", buildJsonObject {
-            put("sessionId", sessionId)
-            putJsonArray("prompt") {
-                for (b in blocks) {
-                    when (b) {
-                        is PromptBlock.Text -> add(buildJsonObject {
-                            put("type", "text")
-                            put("text", b.text)
-                        })
-                        is PromptBlock.Image -> add(buildJsonObject {
-                            put("type", "image")
-                            put("mimeType", b.mimeType)
-                            put("data", b.base64Data)
-                        })
-                        is PromptBlock.ResourceLink -> add(buildJsonObject {
-                            put("type", "resource_link")
-                            put("name", b.name)
-                            put("uri", b.uri)
-                        })
+    suspend fun prompt(
+        sessionId: String,
+        blocks: List<PromptBlock>,
+        idleTimeoutMs: Long = DEFAULT_PROMPT_IDLE_TIMEOUT_MS,
+        pollIntervalMs: Long = DEFAULT_PROMPT_POLL_INTERVAL_MS
+    ): PromptResult {
+        val r = requestPromptWithIdleTimeout(
+            sessionId = sessionId,
+            params = buildJsonObject {
+                put("sessionId", sessionId)
+                putJsonArray("prompt") {
+                    for (b in blocks) {
+                        when (b) {
+                            is PromptBlock.Text -> add(buildJsonObject {
+                                put("type", "text")
+                                put("text", b.text)
+                            })
+                            is PromptBlock.Image -> add(buildJsonObject {
+                                put("type", "image")
+                                put("mimeType", b.mimeType)
+                                put("data", b.base64Data)
+                            })
+                            is PromptBlock.ResourceLink -> add(buildJsonObject {
+                                put("type", "resource_link")
+                                put("name", b.name)
+                                put("uri", b.uri)
+                            })
+                        }
                     }
                 }
-            }
-        }, timeoutMs = 600_000)
+            },
+            idleTimeoutMs = idleTimeoutMs,
+            pollIntervalMs = pollIntervalMs
+        )
         return PromptResult(r["stopReason"]?.jsonPrimitive?.contentOrNull)
     }
 
@@ -512,6 +637,9 @@ class AcpClient(
 
     companion object {
         const val BAD_LINE_DEGRADED_THRESHOLD = 3
+        /** Activity-reset idle timeout for `session/prompt` (20 minutes of complete silence). */
+        const val DEFAULT_PROMPT_IDLE_TIMEOUT_MS = 1_200_000L
+        const val DEFAULT_PROMPT_POLL_INTERVAL_MS = 5_000L
 
         /**
          * JSON-RPC error -> one readable line. The ACP SDK reports most agent failures as
@@ -664,8 +792,13 @@ class AcpClient(
     }
 }
 
-class AcpException(
+open class AcpException(
     message: String,
     val code: Int? = null,
     val isContentRefused: Boolean = AcpClient.isContentRefusedMessage(message)
 ) : Exception(message)
+
+class AcpPromptTimeoutException(
+    val sessionId: String,
+    val idleTimeoutMs: Long
+) : AcpException("Prompt idle timeout after ${idleTimeoutMs / 1000}s with no updates")
