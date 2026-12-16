@@ -251,8 +251,8 @@ internal fun DeviceLabTrialCard(
 ) {
     val semantic = LocalDshnColors.current
     DshnSectionCard(
-        title = "3. 逐次确认弹窗与白名单工具手动点测台",
-        subtitle = "所有按钮直接调用 DeviceBridgeMcpServer（完全走真实开关闸、argv 策略、逐次弹窗与审计）",
+        title = "3. 逐次确认弹窗与 ADB 黑名单策略手动点测台",
+        subtitle = "所有按钮直接调用 DeviceBridgeMcpServer（完全走真实开关闸、高危黑名单策略、逐次弹窗与审计）",
         icon = Icons.Default.Terminal,
         trailing = {
             if (labRunning) StatusPill("RUNNING", PillTone.INFO, showDot = true)
@@ -265,9 +265,9 @@ internal fun DeviceLabTrialCard(
         ) {
             Text(
                 if (settings.requirePerCallConfirmation) {
-                    "提示：当前“逐次确认”为开启状态。点击下方 ADB 白名单命令后会立即弹出确认对话框（Allow Once / Deny）。"
+                    "提示：当前“逐次确认”为开启状态。点击下方常规 ADB 命令后会弹出确认对话框（Allow Once / Deny）。"
                 } else {
-                    "提示：当前“逐次确认”已关闭，白名单命令将直接放行。建议试验时保持开启以验证弹窗。"
+                    "提示：当前“逐次确认”已关闭，非黑名单命令将直接放行。建议试验时保持开启以验证弹窗。"
                 },
                 modifier = Modifier.padding(10.dp),
                 style = MaterialTheme.typography.bodySmall
@@ -285,11 +285,12 @@ internal fun DeviceLabTrialCard(
             ) { Text("调用 device_info") }
         }
 
-        Text("B. 允许列表 ADB 命令（验证逐次弹窗 + 真机返回）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Text("B. 常规 ADB 命令（默认放行，验证逐次弹窗 + 真机返回）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         val allowedPresets = listOf(
             "getprop ro.product.model" to listOf("getprop", "ro.product.model"),
-            "wm size" to listOf("wm", "size"),
-            "dumpsys battery" to listOf("dumpsys", "battery"),
+            "dumpsys wifi" to listOf("dumpsys", "wifi"),
+            "ls -la /sdcard" to listOf("ls", "-la", "/sdcard"),
+            "ps -A" to listOf("ps", "-A"),
             "pm list packages -3" to listOf("pm", "list", "packages", "-3"),
             "settings get global adb_enabled" to listOf("settings", "get", "global", "adb_enabled")
         )
@@ -309,9 +310,10 @@ internal fun DeviceLabTrialCard(
 
         Text("C. 黑名单安全拦截验证（应返回 [POLICY_BLOCKED]）", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         val blockedPresets = listOf(
-            "sh -c id" to listOf("sh", "-c", "id"),
             "su -c whoami" to listOf("su", "-c", "whoami"),
-            "rm -rf /tmp/test" to listOf("rm", "-rf", "/tmp/test")
+            "reboot" to listOf("reboot"),
+            "rm -rf /sdcard" to listOf("rm", "-rf", "/sdcard"),
+            "pm clear dev.dshn.app" to listOf("pm", "clear", "dev.dshn.app")
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),

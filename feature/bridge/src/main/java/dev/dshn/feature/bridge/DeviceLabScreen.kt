@@ -301,7 +301,7 @@ fun DeviceLabScreen(
 
                     LabToggleRow(
                         title = "ADB Argv Bridge",
-                        subtitle = "允许结构化白名单内的 device_adb_exec 调用（与 device_info）",
+                        subtitle = "允许常规 device_adb_exec 调用，拦截高危黑名单命令",
                         checked = settings.allowAdbBridge
                     ) { v -> vm.updateSettings { it.copy(allowAdbBridge = v) } }
 

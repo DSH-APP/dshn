@@ -1,11 +1,21 @@
 package dev.dshn.feature.bridge
 
 /**
+ * Normalizes common Chinese-IME full-width punctuation (`。`, `．`, `：`) so manually typed or
+ * voice-dictated `127。0。0。1：5555` resolves seamlessly as `127.0.0.1:5555`.
+ */
+fun normalizeHostPortInput(raw: String): String =
+    raw.trim()
+        .replace('。', '.')
+        .replace('．', '.')
+        .replace('：', ':')
+
+/**
  * Parses `host:port` (or bracketed IPv6 `[host]:port`) for Wireless ADB endpoints.
  * Malformed input always yields port = -1 so the caller surfaces a clear validation error.
  */
 fun parseHostPort(raw: String): Pair<String, Int> {
-    val trimmed = raw.trim()
+    val trimmed = normalizeHostPortInput(raw)
     if (trimmed.isEmpty()) return "" to -1
     if (trimmed.startsWith("[")) {
         val close = trimmed.indexOf("]:")

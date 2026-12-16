@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,11 @@ fun DshnTextField(
         label = "dshnFieldBorder"
     )
     val bgColor = containerColor ?: semantic.subtleBg
+    val effectiveKeyboardOptions = if (monospace && keyboardOptions == KeyboardOptions.Default) {
+        KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false)
+    } else {
+        keyboardOptions
+    }
     val baseStyle: TextStyle = if (monospace) {
         MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
     } else {
@@ -123,7 +129,7 @@ fun DshnTextField(
                     textStyle = baseStyle.copy(color = cs.onSurface),
                     cursorBrush = SolidColor(if (isError) cs.error else cs.primary),
                     visualTransformation = visualTransformation,
-                    keyboardOptions = keyboardOptions,
+                    keyboardOptions = effectiveKeyboardOptions,
                     keyboardActions = keyboardActions,
                     modifier = Modifier
                         .weight(1f)

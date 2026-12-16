@@ -243,7 +243,7 @@ fun DeviceBridgeScreen(
                             SettingsDivider()
                             SwitchRow(
                                 title = tr("无线 ADB 命令", "Wireless ADB"),
-                                subtitle = tr("仅限结构化白名单命令", "Allow-listed structured commands"),
+                                subtitle = tr("常规命令放行，高危黑名单拦截", "Standard commands allowed; high-risk denylist"),
                                 icon = Icons.Rounded.Cable,
                                 checked = settings.allowAdbBridge,
                                 onCheckedChange = { v -> vm.updateSettings { it.copy(allowAdbBridge = v) } }
@@ -482,7 +482,7 @@ fun DeviceBridgeScreen(
                                         modifier = Modifier.testTag("bridge_adb_pair_code_input")
                                     )
                                     Button(
-                                        enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
+                                        enabled = !pairingBusy && normalizeHostPortInput(pairingEndpointDraft).contains(':') && pairingCodeDraft.length >= 6,
                                         shape = DshnShape.S,
                                         onClick = {
                                             val (h, p) = parseHostPort(pairingEndpointDraft)
@@ -510,7 +510,7 @@ fun DeviceBridgeScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 FilledTonalButton(
-                                    enabled = endpointDraft.contains(':') && !probe.probing,
+                                    enabled = normalizeHostPortInput(endpointDraft).contains(':') && !probe.probing,
                                     shape = DshnShape.S,
                                     modifier = Modifier.testTag("bridge_adb_connect_button"),
                                     onClick = {

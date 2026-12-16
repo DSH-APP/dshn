@@ -1,8 +1,18 @@
 package dev.dshn.app.security
 
 /**
- * Strict structured argv allowlist for wireless ADB bridge commands.
- * Never accepts arbitrary shell strings and rejects shell wrappers/metacharacters.
+ * Denylist-based (blacklist) security policy for Wireless ADB bridge commands (`device_adb_exec`).
+ *
+ * Design philosophy:
+ * - Permits standard Android shell commands, framework tools (`pm`, `am`, `dumpsys`, `cmd`, `wm`,
+ *   `settings`, `input`, `uiautomator`, `screencap`, `screenrecord`, `logcat`, `svc`, `appops`,
+ *   `device_config`, `content`, `ime`, POSIX utilities, etc.), and transparent `sh -c` pipelines
+ *   (`dumpsys ... | grep ...`) out of the box.
+ * - Hard-blocks privilege escalation (`su`/`magisk`/`ksud`), power/bootloader disruption (`reboot`,
+ *   `shutdown`, `fastboot`, `stop`), partition/filesystem destruction (`mkfs`, `mount`, `dd of=/dev/block`),
+ *   catastrophic or user-media bulk deletion (`rm -rf /`, `/sdcard`, `/sdcard/DCIM`, etc.), lockscreen
+ *   credential tampering (`locksettings`), ADB self-lockout (`adb_enabled 0`), killing/wiping DSHN or
+ *   critical Android system services, and access to DSHN's encrypted security/audit files.
  */
 object AdbArgvPolicy {
     sealed interface PolicyDecision {
@@ -10,65 +20,160 @@ object AdbArgvPolicy {
         data class Blocked(val reason: String) : PolicyDecision
     }
 
-    private val BLOCKED_BINARIES = setOf(
-        "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh",
-        "toybox", "busybox", "su", "sudo", "env", "exec", "eval",
-        "rm", "mv", "cp", "dd", "chmod", "chown", "mount", "umount",
-        "reboot", "setprop", "stop", "start", "kill", "killall",
-        "nc", "netcat", "curl", "wget", "python", "python3", "node",
-        "sqlite3", "content", "service"
+    private const val MAX_ARGV_SIZE = 64
+    private const val MAX_COMMAND_CHARS = 8192
+
+    private val SHELL_BINARIES = setOf("sh", "mksh", "ash", "dash", "bash", "zsh", "ksh")
+
+    private val TRANSPARENT_WRAPPERS = setOf(
+        "toybox", "busybox", "env", "nohup", "nice", "time", "stdbuf"
     )
 
-    private val ALLOWED_DUMPSYS_SERVICES = setOf(
-        "display", "window", "activity", "SurfaceFlinger", "battery", "power", "input"
+    private val PRIVILEGE_ESCALATION_BINARIES = setOf(
+        "su", "sudo", "magisk", "magiskpolicy", "supolicy", "ksud", "apd",
+        "chroot", "nsenter", "unshare"
     )
 
-    private val ALLOWED_PM_SUBCOMMANDS = setOf("list", "path")
-    private val ALLOWED_PM_LIST_TARGETS = setOf("packages", "features", "libraries", "users")
-    private val ALLOWED_SETTINGS_NAMESPACES = setOf("global", "system", "secure")
-    private val IDENTIFIER_REGEX = Regex("""^[A-Za-z0-9._:/+-]+$""")
-    private val KEY_REGEX = Regex("""^[A-Za-z0-9._-]+$""")
-    private val COMPONENT_REGEX = Regex("""^[A-Za-z0-9._$]+/[A-Za-z0-9._$]+$""")
-    private val INT_REGEX = Regex("""^-?\d{1,6}$""")
-    private val OVERLAY_DISPLAY_REGEX = Regex("""^(?:\d+x\d+/\d+(?:,[a-zA-Z0-9_-]+)*|null|)$""")
-    private val SAFE_TEXT_REGEX = Regex("""^[A-Za-z0-9 _.,:@/+!?-]+$""")
-    private val FORBIDDEN_CHARS = charArrayOf('\n', '\r', '\u0000', ';', '&', '|', '`', '<', '>', '(', ')', '{', '}')
+    private val DYNAMIC_EVAL_BINARIES = setOf("eval", "exec", "source", ".")
+
+    private val POWER_AND_BOOT_BINARIES = setOf(
+        "reboot", "poweroff", "halt", "shutdown", "fastboot", "recovery", "stop", "restart"
+    )
+
+    private val PARTITION_AND_SYSTEM_MUTATION_BINARIES = setOf(
+        "mkfs", "mke2fs", "mkfs.ext4", "mkfs.f2fs", "mkfs.vfat", "mkfs.exfat", "newfs_msdos",
+        "fsck", "e2fsck", "fsck.f2fs", "flash_image", "erase_image", "wipe", "format",
+        "fdisk", "sfdisk", "sgdisk", "gdisk", "parted", "blockdev", "losetup",
+        "mount", "umount", "remount", "insmod", "rmmod", "modprobe", "setenforce",
+        "locksettings"
+    )
+
+    private val PROTECTED_DSHN_MARKERS = listOf(
+        "dev.dshn.app/files/security",
+        "dev.dshn.app.alpha/files/security",
+        "secrets.enc",
+        "adb_identity.enc",
+        "audit.jsonl",
+        ".credentials.yaml"
+    )
+
+    private val RAW_DEVICE_PATH_MARKERS = listOf(
+        "/dev/block",
+        "/dev/mtd",
+        "/dev/mem",
+        "/dev/kmem"
+    )
+
+    private val FACTORY_RESET_MARKERS = listOf(
+        "android.intent.action.master_clear",
+        "android.intent.action.factory_reset",
+        "master_clear_notification",
+        "--wipe_data",
+        "--wipe_cache"
+    )
+
+    private val PROTECTED_PACKAGES = setOf(
+        "dev.dshn.app",
+        "dev.dshn.app.alpha",
+        "android",
+        "com.android.systemui",
+        "com.android.settings",
+        "com.android.shell",
+        "com.android.phone",
+        "com.android.nfc",
+        "com.android.bluetooth"
+    )
+
+    private val PROTECTED_PROCESS_NAMES = setOf(
+        "adbd",
+        "zygote",
+        "zygote64",
+        "system_server",
+        "surfaceflinger",
+        "servicemanager",
+        "init",
+        "dev.dshn.app",
+        "dev.dshn.app.alpha",
+        "dev.dshn.app:runtime",
+        "dev.dshn.app.alpha:runtime"
+    )
+
+    private val PROTECTED_DELETE_EXACT_DIRS = setOf(
+        "/",
+        "/system", "/vendor", "/product", "/apex", "/boot", "/odm", "/oem",
+        "/etc", "/proc", "/sys", "/dev", "/mnt", "/data", "/data/local", "/data/local/tmp",
+        "/storage", "/storage/emulated", "/storage/emulated/0", "/sdcard",
+        "/sdcard/dcim", "/sdcard/pictures", "/sdcard/movies", "/sdcard/music",
+        "/sdcard/documents", "/sdcard/download", "/sdcard/android",
+        "/storage/emulated/0/dcim", "/storage/emulated/0/pictures", "/storage/emulated/0/movies",
+        "/storage/emulated/0/music", "/storage/emulated/0/documents", "/storage/emulated/0/download",
+        "/storage/emulated/0/android"
+    )
+
+    private val PROTECTED_DELETE_PREFIXES = listOf(
+        "/system/", "/vendor/", "/product/", "/apex/", "/boot/", "/odm/",
+        "/proc/", "/sys/", "/dev/",
+        "/data/data/", "/data/user/", "/data/user_de/", "/data/app/", "/data/system/", "/data/misc/"
+    )
+
+    private val ENV_ASSIGNMENT_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*=.*$""")
+    private val SHELL_OPERATOR_HINT_REGEX = Regex("""[|;&<>`\n]""")
 
     fun evaluate(rawArgv: List<String>): PolicyDecision {
-        if (rawArgv.isEmpty()) {
+        if (rawArgv.isEmpty() || rawArgv[0].isBlank()) {
             return blocked("Empty argv")
         }
+        if (rawArgv.size > MAX_ARGV_SIZE) {
+            return blocked("Too many arguments (${rawArgv.size} > $MAX_ARGV_SIZE)")
+        }
+        var totalChars = 0
         for (arg in rawArgv) {
-            if (arg.indexOfAny(FORBIDDEN_CHARS) >= 0 || arg.contains("\$(")) {
-                return blocked("Disallowed control or shell metacharacter in argument")
+            if (arg.indexOf('\u0000') >= 0) {
+                return blocked("Disallowed NUL control character in argument")
+            }
+            totalChars += arg.length
+            if (totalChars > MAX_COMMAND_CHARS) {
+                return blocked("Command exceeds maximum length ($MAX_COMMAND_CHARS chars)")
+            }
+            checkGlobalMarkers(arg)?.let { return blocked(it) }
+        }
+
+        val firstBin = rawArgv[0].trim().substringAfterLast('/')
+
+        // Mode A1: Explicit `sh -c "<script>"`
+        if (firstBin in SHELL_BINARIES) {
+            if (rawArgv.size != 3 || rawArgv[1] != "-c" || rawArgv[2].isBlank()) {
+                return blocked("Shell invocation '$firstBin' only permits '$firstBin -c <command>' (interactive stdin shells are blocked)")
+            }
+            val script = rawArgv[2].trim()
+            val err = validateShellScript(script)
+            return if (err == null) {
+                PolicyDecision.Allowed(rawArgv, script)
+            } else {
+                blocked(err)
             }
         }
 
-        val cmd = rawArgv[0].substringAfterLast('/')
-        if (rawArgv[0].contains('/') && cmd != rawArgv[0]) {
-            return blocked("Absolute or relative binary paths are not allowed: ${rawArgv[0]}")
-        }
-        if (cmd in BLOCKED_BINARIES) {
-            return blocked("Command '$cmd' is explicitly blocked")
-        }
-
-        val ok = when (cmd) {
-            "pm" -> validatePm(rawArgv)
-            "dumpsys" -> validateDumpsys(rawArgv)
-            "cmd" -> validateCmd(rawArgv)
-            "wm" -> validateWm(rawArgv)
-            "settings" -> validateSettings(rawArgv)
-            "am" -> validateAm(rawArgv)
-            "input" -> validateInput(rawArgv)
-            "screencap" -> validateScreencap(rawArgv)
-            "getprop" -> validateGetprop(rawArgv)
-            else -> "Command '$cmd' is not in ADB allowlist"
+        // Mode A2: Single-string command line passed as a 1-element argv (e.g. ["dumpsys window | grep mCurrentFocus"])
+        if (rawArgv.size == 1 && (rawArgv[0].any { it.isWhitespace() } || SHELL_OPERATOR_HINT_REGEX.containsMatchIn(rawArgv[0]))) {
+            val script = rawArgv[0].trim()
+            val err = validateShellScript(script)
+            return if (err == null) {
+                PolicyDecision.Allowed(rawArgv, script)
+            } else {
+                blocked(err)
+            }
         }
 
-        return if (ok == null) {
+        // Mode B: Structured argv array (every argument is POSIX single-quoted on the wire)
+        if (rawArgv[0].indexOf('\n') >= 0 || rawArgv[0].indexOf('\r') >= 0) {
+            return blocked("Disallowed newline in command binary name")
+        }
+        val err = validateSingleCommand(rawArgv)
+        return if (err == null) {
             PolicyDecision.Allowed(rawArgv, formatShellCommand(rawArgv))
         } else {
-            blocked(ok)
+            blocked(err)
         }
     }
 
@@ -77,158 +182,508 @@ object AdbArgvPolicy {
             "'" + arg.replace("'", "'\"'\"'") + "'"
         }
 
-    private fun validatePm(argv: List<String>): String? {
-        if (argv.size < 2) return "pm requires subcommand"
-        val sub = argv[1]
-        if (sub !in ALLOWED_PM_SUBCOMMANDS) return "pm subcommand '$sub' not allowed"
-        return when (sub) {
-            "list" -> {
-                if (argv.size < 3 || argv[2] !in ALLOWED_PM_LIST_TARGETS) {
-                    return "pm list only allows ${ALLOWED_PM_LIST_TARGETS.joinToString()}"
+    private fun checkGlobalMarkers(text: String): String? {
+        val lower = text.lowercase()
+        for (marker in PROTECTED_DSHN_MARKERS) {
+            if (lower.contains(marker)) {
+                return "Access to DSHN protected security/credential path '$marker' is blocked"
+            }
+        }
+        for (devMarker in RAW_DEVICE_PATH_MARKERS) {
+            if (lower.contains(devMarker)) {
+                return "Direct access to raw device node '$devMarker' is blocked"
+            }
+        }
+        for (resetMarker in FACTORY_RESET_MARKERS) {
+            if (lower.contains(resetMarker)) {
+                return "Factory-reset / data-wipe marker '$resetMarker' is blocked"
+            }
+        }
+        return null
+    }
+
+    /**
+     * Parses a shell command line / pipeline into unquoted segments, rejects dynamic command
+     * substitution (`$(...)`, `` `...` ``, `${...}`, `$'...'`, `<(...)`), blocks nested shell
+     * execution inside pipelines (e.g. `base64 -d | sh`), checks redirection targets, and runs
+     * every command segment through [validateSingleCommand].
+     */
+    private fun validateShellScript(script: String): String? {
+        checkGlobalMarkers(script)?.let { return it }
+        val segments = splitShellSegments(script)
+            .getOrElse { return it.message ?: "Malformed shell syntax" }
+        if (segments.isEmpty()) {
+            return "Empty shell command"
+        }
+        for (seg in segments) {
+            if (seg.tokens.isEmpty()) continue
+            for (redirTarget in seg.redirectionTargets) {
+                val cleanTarget = redirTarget.trim()
+                if (cleanTarget.startsWith("/dev/") && cleanTarget != "/dev/null" && cleanTarget != "/dev/stdout" && cleanTarget != "/dev/stderr") {
+                    return "Redirection to device node '$cleanTarget' is blocked"
                 }
-                for (i in 3 until argv.size) {
-                    val a = argv[i]
-                    if (a !in setOf("-f", "-d", "-e", "-s", "-3", "-i", "-u") && !IDENTIFIER_REGEX.matches(a)) {
-                        return "Disallowed pm list argument: $a"
+                if (isProtectedSystemWritePath(cleanTarget)) {
+                    return "Redirection write to protected path '$cleanTarget' is blocked"
+                }
+            }
+            val headBin = unwrapCommandTokens(seg.tokens).firstOrNull()?.substringAfterLast('/') ?: continue
+            if (headBin in SHELL_BINARIES) {
+                return "Nested shell '$headBin' inside shell pipeline is blocked"
+            }
+            validateSingleCommand(seg.tokens)?.let { return it }
+        }
+        return null
+    }
+
+    private fun isProtectedSystemWritePath(path: String): Boolean {
+        val norm = normalizePath(path).lowercase()
+        return PROTECTED_DELETE_PREFIXES.any { norm.startsWith(it) } ||
+            norm == "/system" || norm == "/vendor" || norm == "/boot" || norm == "/product"
+    }
+
+    private fun unwrapCommandTokens(tokens: List<String>): List<String> {
+        var idx = 0
+        while (idx < tokens.size) {
+            val tok = tokens[idx]
+            if (ENV_ASSIGNMENT_REGEX.matches(tok) && idx + 1 < tokens.size) {
+                idx++
+                continue
+            }
+            val bin = tok.substringAfterLast('/')
+            if (bin == "timeout") {
+                idx++
+                while (idx < tokens.size && tokens[idx].startsWith("-")) {
+                    // flags like -k 5 or -s TERM or --preserve-status
+                    val flag = tokens[idx]
+                    idx++
+                    if ((flag == "-k" || flag == "-s") && idx < tokens.size) idx++
+                }
+                if (idx < tokens.size) idx++ // duration token
+                continue
+            }
+            if (bin in TRANSPARENT_WRAPPERS) {
+                idx++
+                while (idx < tokens.size && tokens[idx].startsWith("-")) {
+                    val flag = tokens[idx]
+                    idx++
+                    if (bin == "nice" && flag == "-n" && idx < tokens.size) idx++
+                }
+                continue
+            }
+            break
+        }
+        return if (idx < tokens.size) tokens.subList(idx, tokens.size) else emptyList()
+    }
+
+    private fun validateSingleCommand(rawTokens: List<String>): String? {
+        val tokens = unwrapCommandTokens(rawTokens)
+        if (tokens.isEmpty()) {
+            val fallback = rawTokens.lastOrNull()?.substringAfterLast('/').orEmpty()
+            if (fallback in DYNAMIC_EVAL_BINARIES || fallback in PRIVILEGE_ESCALATION_BINARIES) {
+                return "Command '$fallback' is in ADB blacklist"
+            }
+            return null
+        }
+
+        val rawBin = tokens[0].trim()
+        if (rawBin.isEmpty()) return "Empty command binary"
+        if (rawBin.contains('$') || rawBin.contains('`')) {
+            return "Dynamic variable/command substitution in binary name '$rawBin' is blocked"
+        }
+
+        val cmd = rawBin.substringAfterLast('/')
+        val lowerCmd = cmd.lowercase()
+
+        if (lowerCmd in PRIVILEGE_ESCALATION_BINARIES) {
+            return "Privilege-escalation command '$cmd' is in ADB blacklist (use Root Bridge if authorized)"
+        }
+        if (lowerCmd in DYNAMIC_EVAL_BINARIES) {
+            return "Dynamic shell evaluation '$cmd' is in ADB blacklist"
+        }
+        if (lowerCmd in POWER_AND_BOOT_BINARIES) {
+            return "Power/bootloader disruption command '$cmd' is in ADB blacklist"
+        }
+        if (lowerCmd in PARTITION_AND_SYSTEM_MUTATION_BINARIES) {
+            return "Partition/system mutation command '$cmd' is in ADB blacklist"
+        }
+
+        return when (lowerCmd) {
+            "svc" -> validateSvc(tokens)
+            "setprop" -> validateSetprop(tokens)
+            "dd" -> validateDd(tokens)
+            "rm", "rmdir", "unlink" -> validateRm(tokens)
+            "find" -> validateFind(tokens)
+            "pm" -> validatePm(tokens)
+            "am" -> validateAm(tokens)
+            "cmd" -> validateCmd(tokens)
+            "settings" -> validateSettings(tokens)
+            "kill", "killall", "pkill" -> validateKill(lowerCmd, tokens)
+            else -> null
+        }
+    }
+
+    private fun validateSvc(tokens: List<String>): String? {
+        val domain = tokens.getOrNull(1)?.lowercase()
+        val action = tokens.getOrNull(2)?.lowercase()
+        if (domain == "power" && (action == "reboot" || action == "shutdown")) {
+            return "'svc power $action' is in ADB blacklist"
+        }
+        return null
+    }
+
+    private fun validateSetprop(tokens: List<String>): String? {
+        val prop = tokens.getOrNull(1)?.lowercase() ?: return null
+        val value = tokens.getOrNull(2)?.lowercase().orEmpty()
+        if (prop.startsWith("sys.powerctl") || prop.startsWith("ctl.stop") || prop.startsWith("ctl.restart")) {
+            return "'setprop $prop' is in ADB blacklist"
+        }
+        if (prop == "persist.sys.usb.config" && !value.contains("adb")) {
+            return "Removing 'adb' from persist.sys.usb.config is blocked to prevent self-lockout"
+        }
+        return null
+    }
+
+    private fun validateDd(tokens: List<String>): String? {
+        for (arg in tokens.drop(1)) {
+            val lower = arg.lowercase()
+            if (lower.startsWith("of=/dev/") && lower != "of=/dev/null" && lower != "of=/dev/stdout" && lower != "of=/dev/stderr") {
+                return "Writing to device node '$arg' via dd is in ADB blacklist"
+            }
+            if (lower.startsWith("of=/system") || lower.startsWith("of=/vendor") || lower.startsWith("of=/boot")) {
+                return "Writing to system partition '$arg' via dd is in ADB blacklist"
+            }
+        }
+        return null
+    }
+
+    private fun validateRm(tokens: List<String>): String? {
+        val targets = tokens.drop(1).filter { !it.startsWith("-") || it == "--" }
+            .filter { it != "--" }
+        if (targets.isEmpty()) return null
+        for (target in targets) {
+            if (isCatastrophicDeleteTarget(target)) {
+                return "Deleting protected or top-level storage path '$target' is in ADB blacklist"
+            }
+        }
+        return null
+    }
+
+    private fun validateFind(tokens: List<String>): String? {
+        val lowerTokens = tokens.map { it.lowercase() }
+        val deletes = "-delete" in lowerTokens ||
+            (lowerTokens.contains("-exec") && lowerTokens.contains("rm"))
+        if (!deletes) return null
+        val searchRoots = tokens.drop(1).takeWhile { !it.startsWith("-") }
+        if (searchRoots.isEmpty()) {
+            return "'find . -delete' without explicit safe subdirectory is in ADB blacklist"
+        }
+        for (root in searchRoots) {
+            if (isCatastrophicDeleteTarget(root)) {
+                return "Bulk 'find $root -delete' on protected or top-level path is in ADB blacklist"
+            }
+        }
+        return null
+    }
+
+    private fun isCatastrophicDeleteTarget(rawPath: String): Boolean {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty() || trimmed == "." || trimmed == ".." || trimmed == "*" || trimmed == "./*") {
+            return true
+        }
+        if (trimmed.contains("/../") || trimmed.startsWith("../") || trimmed.endsWith("/..")) {
+            return true
+        }
+        val norm = normalizePath(trimmed).lowercase()
+        if (norm in PROTECTED_DELETE_EXACT_DIRS) return true
+        // Block wildcard wipe directly inside protected top-level dirs (e.g. /sdcard/*, /sdcard/DCIM/*, /*)
+        if (norm.endsWith("/*")) {
+            val parent = norm.removeSuffix("/*").ifEmpty { "/" }
+            if (parent in PROTECTED_DELETE_EXACT_DIRS) return true
+        }
+        if (PROTECTED_DELETE_PREFIXES.any { norm.startsWith(it) }) return true
+        return false
+    }
+
+    private fun normalizePath(rawPath: String): String {
+        val collapsed = rawPath.trim().replace(Regex("/+"), "/")
+        return if (collapsed.length > 1) collapsed.trimEnd('/') else collapsed
+    }
+
+    private fun isProtectedPackage(pkg: String): Boolean {
+        val clean = pkg.trim().lowercase()
+        return clean in PROTECTED_PACKAGES || clean.startsWith("com.android.providers.")
+    }
+
+    private fun validatePm(tokens: List<String>): String? {
+        val sub = tokens.getOrNull(1)?.lowercase() ?: return null
+        val destructiveSubs = setOf(
+            "uninstall", "clear", "disable", "disable-user", "disable-until-used", "suspend", "hide"
+        )
+        if (sub in destructiveSubs) {
+            for (arg in tokens.drop(2)) {
+                if (!arg.startsWith("-") && isProtectedPackage(arg)) {
+                    return "'pm $sub $arg' targeting DSHN or core Android package is in ADB blacklist"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateAm(tokens: List<String>): String? {
+        val sub = tokens.getOrNull(1)?.lowercase() ?: return null
+        if (sub == "force-stop" || sub == "kill" || sub == "crash") {
+            for (arg in tokens.drop(2)) {
+                if (!arg.startsWith("-") && isProtectedPackage(arg)) {
+                    return "'am $sub $arg' targeting DSHN or core Android package is in ADB blacklist"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateCmd(tokens: List<String>): String? {
+        val service = tokens.getOrNull(1)?.lowercase() ?: return null
+        val action = tokens.getOrNull(2)?.lowercase().orEmpty()
+        if (service == "lock_settings") {
+            return "'cmd lock_settings' is in ADB blacklist"
+        }
+        if (service == "recovery") {
+            return "'cmd recovery' is in ADB blacklist"
+        }
+        if (service == "power" && (action == "reboot" || action == "shutdown")) {
+            return "'cmd power $action' is in ADB blacklist"
+        }
+        if (service == "package" && action in setOf("uninstall", "clear", "disable", "disable-user", "disable-until-used", "suspend")) {
+            for (arg in tokens.drop(3)) {
+                if (!arg.startsWith("-") && isProtectedPackage(arg)) {
+                    return "'cmd package $action $arg' targeting protected package is in ADB blacklist"
+                }
+            }
+        }
+        if (service == "activity" && action in setOf("force-stop", "kill", "crash")) {
+            for (arg in tokens.drop(3)) {
+                if (!arg.startsWith("-") && isProtectedPackage(arg)) {
+                    return "'cmd activity $action $arg' targeting protected package is in ADB blacklist"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateSettings(tokens: List<String>): String? {
+        val action = tokens.getOrNull(1)?.lowercase() ?: return null
+        val ns = tokens.getOrNull(2)?.lowercase() ?: return null
+        val key = tokens.getOrNull(3)?.lowercase() ?: return null
+        val value = tokens.getOrNull(4)?.lowercase()
+
+        val lockoutKeys = setOf("adb_enabled", "adb_wifi_enabled", "development_settings_enabled")
+        if (ns == "global" && key in lockoutKeys) {
+            if (action == "delete" || (action == "put" && value == "0")) {
+                return "Disabling '$key' via ADB is blocked to prevent self-lockout"
+            }
+        }
+        return null
+    }
+
+    private fun validateKill(cmd: String, tokens: List<String>): String? {
+        val targets = tokens.drop(1).filter { !it.startsWith("-") || it == "-1" }
+        for (t in targets) {
+            if (t == "-1" || t == "1") {
+                return "'$cmd $t' (killing init or all processes) is in ADB blacklist"
+            }
+            if (t.lowercase() in PROTECTED_PROCESS_NAMES) {
+                return "'$cmd $t' targeting critical process is in ADB blacklist"
+            }
+        }
+        return null
+    }
+
+    private data class ShellSegment(
+        val tokens: List<String>,
+        val redirectionTargets: List<String>
+    )
+
+    private fun splitShellSegments(script: String): Result<List<ShellSegment>> {
+        val segments = mutableListOf<ShellSegment>()
+        val curTokens = mutableListOf<String>()
+        val curRedirs = mutableListOf<String>()
+        val buf = StringBuilder()
+        var tokenStarted = false
+        var expectingRedirTarget = false
+        var inSingle = false
+        var inDouble = false
+        var i = 0
+
+        fun flushToken() {
+            if (tokenStarted) {
+                val tok = buf.toString()
+                buf.setLength(0)
+                tokenStarted = false
+                if (expectingRedirTarget) {
+                    curRedirs.add(tok)
+                    expectingRedirTarget = false
+                } else {
+                    curTokens.add(tok)
+                }
+            }
+        }
+
+        fun flushSegment(): String? {
+            flushToken()
+            if (expectingRedirTarget) {
+                return "Missing redirection target in shell command"
+            }
+            if (curTokens.isNotEmpty() || curRedirs.isNotEmpty()) {
+                segments.add(ShellSegment(curTokens.toList(), curRedirs.toList()))
+                curTokens.clear()
+                curRedirs.clear()
+            }
+            return null
+        }
+
+        while (i < script.length) {
+            val c = script[i]
+            val next = script.getOrNull(i + 1)
+
+            if (inSingle) {
+                if (c == '\'') {
+                    inSingle = false
+                } else {
+                    buf.append(c)
+                }
+                i++
+                continue
+            }
+
+            if (inDouble) {
+                when (c) {
+                    '"' -> {
+                        inDouble = false
+                        i++
+                    }
+                    '`' -> return Result.failure(IllegalArgumentException("Backtick command substitution is blocked in ADB shell pipeline"))
+                    '$' -> {
+                        if (next == '(' || next == '{') {
+                            return Result.failure(IllegalArgumentException("Command/parameter expansion '\$$next...' is blocked in ADB shell pipeline"))
+                        }
+                        buf.append(c)
+                        i++
+                    }
+                    '\\' -> {
+                        if (next != null) {
+                            buf.append(next)
+                            i += 2
+                        } else {
+                            return Result.failure(IllegalArgumentException("Trailing backslash in double-quoted string"))
+                        }
+                    }
+                    else -> {
+                        buf.append(c)
+                        i++
                     }
                 }
-                null
+                continue
             }
-            "path" -> {
-                if (argv.size != 3 || !KEY_REGEX.matches(argv[2])) {
-                    "pm path requires a valid package name"
-                } else null
-            }
-            else -> "Unsupported pm subcommand"
-        }
-    }
 
-    private fun validateDumpsys(argv: List<String>): String? {
-        if (argv.size < 2) return "dumpsys requires an explicit service name"
-        val service = argv[1]
-        if (service !in ALLOWED_DUMPSYS_SERVICES) {
-            return "dumpsys service '$service' is not allowlisted"
-        }
-        if (argv.size > 4) return "Too many arguments to dumpsys"
-        for (i in 2 until argv.size) {
-            val a = argv[i]
-            if (!IDENTIFIER_REGEX.matches(a) && a != "--help") {
-                return "Invalid dumpsys argument: $a"
-            }
-        }
-        return null
-    }
-
-    private fun validateCmd(argv: List<String>): String? {
-        if (argv.size < 3 || argv[1] != "display") {
-            return "cmd only allows 'cmd display <subcommand>'"
-        }
-        val sub = argv[2]
-        if (sub !in setOf("help", "get-displays", "get-user-preferred-display-mode", "dwb-logging-enable")) {
-            if (sub != "get-displays" && sub != "help" && sub != "get-user-preferred-display-mode") {
-                return "cmd display subcommand '$sub' is not allowlisted"
-            }
-        }
-        for (i in 3 until argv.size) {
-            if (!IDENTIFIER_REGEX.matches(argv[i])) return "Invalid cmd display arg: ${argv[i]}"
-        }
-        return null
-    }
-
-    private fun validateWm(argv: List<String>): String? {
-        if (argv.size != 2 || argv[1] !in setOf("size", "density")) {
-            return "wm only allows read-only 'wm size' or 'wm density'"
-        }
-        return null
-    }
-
-    private fun validateSettings(argv: List<String>): String? {
-        if (argv.size < 4) return "settings requires action, namespace, and key"
-        val action = argv[1]
-        val ns = argv[2]
-        val key = argv[3]
-        if (ns !in ALLOWED_SETTINGS_NAMESPACES) return "Unsupported settings namespace: $ns"
-        if (!KEY_REGEX.matches(key)) return "Invalid settings key: $key"
-        return when (action) {
-            "get" -> if (argv.size == 4) null else "settings get takes 3 arguments"
-            "put" -> {
-                if (ns == "global" && key == "overlay_display_devices" && argv.size == 5) {
-                    if (OVERLAY_DISPLAY_REGEX.matches(argv[4])) null
-                    else "Invalid overlay_display_devices value"
-                } else {
-                    "settings put is blocked except global overlay_display_devices (P2-3 exemption)"
+            // Unquoted state
+            when (c) {
+                '\'' -> {
+                    tokenStarted = true
+                    inSingle = true
+                    i++
+                }
+                '"' -> {
+                    tokenStarted = true
+                    inDouble = true
+                    i++
+                }
+                '`' -> return Result.failure(IllegalArgumentException("Backtick command substitution is blocked in ADB shell pipeline"))
+                '$' -> {
+                    if (next == '(' || next == '{' || next == '\'') {
+                        return Result.failure(IllegalArgumentException("Shell expansion '\$$next...' is blocked in ADB shell pipeline"))
+                    }
+                    tokenStarted = true
+                    buf.append(c)
+                    i++
+                }
+                '\\' -> {
+                    if (next == null) {
+                        return Result.failure(IllegalArgumentException("Trailing escape backslash in shell command"))
+                    }
+                    if (next == '\n') {
+                        i += 2
+                    } else {
+                        tokenStarted = true
+                        buf.append(next)
+                        i += 2
+                    }
+                }
+                '(', ')' -> {
+                    return Result.failure(IllegalArgumentException("Subshell grouping '()' is blocked in ADB shell pipeline"))
+                }
+                ' ', '\t', '\r' -> {
+                    flushToken()
+                    i++
+                }
+                ';', '\n' -> {
+                    flushSegment()?.let { return Result.failure(IllegalArgumentException(it)) }
+                    i++
+                }
+                '|' -> {
+                    flushSegment()?.let { return Result.failure(IllegalArgumentException(it)) }
+                    i += if (next == '|' || next == '&') 2 else 1
+                }
+                '&' -> {
+                    if (next == '&') {
+                        flushSegment()?.let { return Result.failure(IllegalArgumentException(it)) }
+                        i += 2
+                    } else if (next == '>') {
+                        flushToken()
+                        expectingRedirTarget = true
+                        i += if (script.getOrNull(i + 2) == '>') 3 else 2
+                    } else {
+                        // Backgrounding `&` at segment boundary splits segment cleanly
+                        flushSegment()?.let { return Result.failure(IllegalArgumentException(it)) }
+                        i++
+                    }
+                }
+                '>' -> {
+                    // Handle `2>&1` or `>&2` fd duplication vs file redirection `> path` / `>> path` / `2> path`
+                    if (tokenStarted && buf.all { it.isDigit() }) {
+                        buf.setLength(0)
+                        tokenStarted = false
+                    } else {
+                        flushToken()
+                    }
+                    if (next == '&') {
+                        i += 2
+                        while (i < script.length && script[i].isDigit()) i++
+                    } else {
+                        expectingRedirTarget = true
+                        i += if (next == '>') 2 else 1
+                    }
+                }
+                '<' -> {
+                    if (next == '(' || next == '<') {
+                        return Result.failure(IllegalArgumentException("Heredoc / process substitution '<$next' is blocked in ADB shell pipeline"))
+                    }
+                    flushToken()
+                    // Input redirection `< file`: consume target as normal arg (checked by global markers)
+                    i++
+                }
+                else -> {
+                    tokenStarted = true
+                    buf.append(c)
+                    i++
                 }
             }
-            else -> "settings action '$action' not allowed"
         }
-    }
 
-    private fun validateAm(argv: List<String>): String? {
-        if (argv.size < 4 || argv[1] != "start") {
-            return "am only allows 'am start'"
+        if (inSingle || inDouble) {
+            return Result.failure(IllegalArgumentException("Unclosed quote in shell command"))
         }
-        var hasTarget = false
-        var i = 2
-        while (i < argv.size) {
-            val flag = argv[i]
-            when (flag) {
-                "-n" -> {
-                    val comp = argv.getOrNull(i + 1) ?: return "Missing component after -n"
-                    if (!COMPONENT_REGEX.matches(comp)) return "Invalid component: $comp"
-                    hasTarget = true
-                    i += 2
-                }
-                "-a" -> {
-                    val action = argv.getOrNull(i + 1) ?: return "Missing action after -a"
-                    if (!KEY_REGEX.matches(action)) return "Invalid action: $action"
-                    hasTarget = true
-                    i += 2
-                }
-                "-c" -> {
-                    val cat = argv.getOrNull(i + 1) ?: return "Missing category after -c"
-                    if (!KEY_REGEX.matches(cat)) return "Invalid category: $cat"
-                    i += 2
-                }
-                "-W", "-S", "--activity-clear-top" -> i += 1
-                else -> return "Disallowed am start flag: $flag"
-            }
-        }
-        return if (hasTarget) null else "am start requires -n or -a"
-    }
-
-    private fun validateInput(argv: List<String>): String? {
-        if (argv.size < 3) return "input requires subcommand and args"
-        val sub = argv[1]
-        return when (sub) {
-            "tap" -> {
-                if (argv.size == 4 && INT_REGEX.matches(argv[2]) && INT_REGEX.matches(argv[3])) null
-                else "input tap requires integer x y"
-            }
-            "swipe" -> {
-                val validCoords = argv.size in 6..7 && (2 until argv.size).all { INT_REGEX.matches(argv[it]) }
-                if (validCoords) null else "input swipe requires x1 y1 x2 y2 [durationMs]"
-            }
-            "keyevent" -> {
-                if (argv.size == 3 && (INT_REGEX.matches(argv[2]) || Regex("""^KEYCODE_[A-Z0-9_]+$""").matches(argv[2]))) null
-                else "input keyevent requires numeric keycode or KEYCODE_*"
-            }
-            "text" -> {
-                if (argv.size == 3 && argv[2].length <= 200 && SAFE_TEXT_REGEX.matches(argv[2])) null
-                else "input text requires short safe ASCII text"
-            }
-            else -> "input subcommand '$sub' not allowed"
-        }
-    }
-
-    private fun validateScreencap(argv: List<String>): String? {
-        if (argv.size == 2 && argv[1] == "-p") return null
-        return "screencap only allows 'screencap -p'"
-    }
-
-    private fun validateGetprop(argv: List<String>): String? {
-        if (argv.size == 1) return null
-        if (argv.size == 2 && KEY_REGEX.matches(argv[1])) return null
-        return "getprop takes at most one property key"
+        flushSegment()?.let { return Result.failure(IllegalArgumentException(it)) }
+        return Result.success(segments)
     }
 
     private fun blocked(reason: String): PolicyDecision.Blocked =

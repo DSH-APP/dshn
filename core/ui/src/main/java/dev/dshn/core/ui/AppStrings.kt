@@ -118,7 +118,7 @@ object AppStrings {
         terminalStartShell = "启动 Shell",
         rawKeysLabel = "实时按键",
         labTitle = "设备桥试验台",
-        labSubtitle = "电脑 ADB 直连授权、白名单与逐次确认弹窗试验",
+        labSubtitle = "电脑 ADB 直连授权、黑名单防护与逐次确认弹窗试验",
         settingsTitle = "设置",
         credentialsSection = "模型与凭据",
         permissionTierSection = "执行权限等级",

@@ -1067,7 +1067,11 @@ class DeviceBridgeMcpServer(
                 tool("device_global_action", "Perform system action: back, home, recents, notifications, quick_settings.", listOf("action")) {
                     put("action", buildJsonObject { put("type", "string") })
                 },
-                tool("device_adb_exec", "Run allowlisted Wireless ADB command via structured argv (never raw shell).", listOf("argv")) {
+                tool(
+                    "device_adb_exec",
+                    "Run an Android ADB shell command on the device via argv (e.g. [\"dumpsys\", \"wifi\"], [\"pm\", \"list\", \"packages\", \"-3\"], [\"uiautomator\", \"dump\", \"/sdcard/ui.xml\"], or [\"sh\", \"-c\", \"dumpsys activity | grep Resumed\"]). Standard commands are allowed; destructive/reboot/root/self-lockout commands are blocked by blacklist.",
+                    listOf("argv")
+                ) {
                     put("argv", buildJsonObject {
                         put("type", "array")
                         put("items", buildJsonObject { put("type", "string") })
