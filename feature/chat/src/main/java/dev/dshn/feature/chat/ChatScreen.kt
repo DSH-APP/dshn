@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +65,7 @@ import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import kotlinx.coroutines.launch
@@ -569,8 +571,12 @@ private fun ChatBanners(
     onRestartRuntime: () -> Unit,
     onRetryLastPrompt: () -> Unit
 ) {
+    val timing = currentMotionTiming()
     Column(
-        modifier = Modifier.padding(horizontal = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = timing.spring(DshnMotion.Gentle))
+            .padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         when {

@@ -1,6 +1,8 @@
 package dev.dshn.feature.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextInspectorLogicTest {
@@ -34,5 +36,14 @@ class ContextInspectorLogicTest {
         assertEquals(null, formatLatencySeconds(0L))
         assertEquals("420ms", formatLatencySeconds(420L))
         assertEquals("1.35s", formatLatencySeconds(1350L))
+    }
+
+    @Test
+    fun contextPercentInToolbarAdaptsToWidthAndFontScale() {
+        assertFalse(shouldShowContextPercentInToolbar(screenWidthDp = 360, fontScale = 1.0f))
+        assertFalse(shouldShowContextPercentInToolbar(screenWidthDp = 411, fontScale = 1.0f))
+        assertTrue(shouldShowContextPercentInToolbar(screenWidthDp = 440, fontScale = 1.0f))
+        assertTrue(shouldShowContextPercentInToolbar(screenWidthDp = 600, fontScale = 1.15f))
+        assertFalse(shouldShowContextPercentInToolbar(screenWidthDp = 600, fontScale = 1.2f))
     }
 }

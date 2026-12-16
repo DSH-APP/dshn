@@ -1,6 +1,8 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -8,9 +10,11 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,9 +80,12 @@ import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnContextRing
+import dev.dshn.core.ui.components.DshnCopyButton
 import dev.dshn.core.ui.components.DshnRollingNumber
+import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
+import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import java.util.Locale
 import dev.dshn.core.ui.DshnShape
@@ -138,18 +145,24 @@ internal fun ContextUsageMenuChip(
         else -> palette.brandText
     }
 
+    val chipInteraction = remember { MutableInteractionSource() }
+    val timing = currentMotionTiming()
     Box {
         Surface(
             onClick = {
                 expanded = true
                 onInspect()
             },
+            interactionSource = chipInteraction,
             shape = DshnShape.Full,
             color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-            modifier = Modifier.testTag("context_usage_chip")
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .pressFeedback(chipInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                .testTag("context_usage_chip")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = if (showPercent) 6.dp else 9.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 DshnContextRing(
@@ -202,15 +215,19 @@ internal fun ContextUsageMenuChip(
                         )
                         Spacer(Modifier.width(6.dp))
                     }
+                    val refreshInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onInspect,
                         enabled = !loading,
-                        modifier = Modifier.size(28.dp)
+                        interactionSource = refreshInteraction,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .pressFeedback(refreshInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
                     ) {
                         Icon(
                             Icons.Rounded.Refresh,
                             contentDescription = tr("刷新", "Refresh"),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(17.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -314,12 +331,22 @@ internal fun ContextUsageMenuChip(
                                 modifier = Modifier.padding(vertical = 18.dp, horizontal = 4.dp)
                             )
                         }
-                        selectedTab == 0 -> SystemPromptTabBody(
-                            snapshot = snapshot,
-                            onCopy = onCopy
-                        )
-                        selectedTab == 1 -> ToolsTabBody(tools = snapshot.tools)
-                        else -> SkillsTabBody(skills = snapshot.skills)
+                        else -> {
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    val fadeDur = if (timing.reduce) timing.reducedFade() else DshnMotion.Short
+                                    fadeIn(tween(fadeDur)) togetherWith fadeOut(tween((fadeDur * 0.7f).toInt().coerceAtLeast(60)))
+                                },
+                                label = "ctxInspectorTab"
+                            ) { tab ->
+                                when (tab) {
+                                    0 -> SystemPromptTabBody(snapshot = snapshot, onCopy = onCopy)
+                                    1 -> ToolsTabBody(tools = snapshot.tools)
+                                    else -> SkillsTabBody(skills = snapshot.skills)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -570,12 +597,20 @@ private fun InspectorTabChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val timing = currentMotionTiming()
+    val interactionSource = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "inspectorTabBg"
+    )
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         shape = DshnShape.XS,
-        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        color = bg,
         shadowElevation = if (selected) 1.dp else 0.dp,
-        modifier = modifier
+        modifier = modifier.pressFeedback(interactionSource, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
@@ -630,20 +665,15 @@ private fun SystemPromptTabBody(
                 modifier = Modifier.weight(1f)
             )
             if (sp.sections.isNotEmpty()) {
-                IconButton(
-                    onClick = {
+                DshnCopyButton(
+                    onCopy = {
                         val combined = sp.sections.joinToString("\n\n") { "### ${it.name}\n${it.preview}" }
                         onCopy("system_prompt", combined)
                     },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.ContentCopy,
-                        contentDescription = tr("复制系统提示词", "Copy system prompt"),
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+                    contentDescription = tr("复制系统提示词", "Copy system prompt"),
+                    iconSize = 15.dp,
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
 

@@ -32,6 +32,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.navigation.DshnNavHost
+import dev.dshn.core.ui.DshnSnackbar
 import dev.dshn.core.ui.DshnTheme
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.motion.ProvideDshnMotion
@@ -133,6 +134,7 @@ class MainActivity : ComponentActivity() {
 
                     SnackbarHost(
                         hostState = snackbarHostState,
+                        snackbar = { data -> DshnSnackbar(data = data) },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()

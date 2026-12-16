@@ -303,7 +303,8 @@ fun DshnToolCallCard(
     outputSummary: String = "",
     startedAtMs: Long = 0L,
     finishedAtMs: Long = 0L,
-    icon: ImageVector = Icons.Rounded.Terminal
+    icon: ImageVector = Icons.Rounded.Terminal,
+    onCopy: ((String) -> Unit)? = null
 ) {
     val semantic = LocalDshnColors.current
     val palette = DshnLight.colors
@@ -521,10 +522,10 @@ fun DshnToolCallCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (inputSummary.isNotEmpty()) {
-                        ToolDetailBox(label = tr("输入", "Input"), text = inputSummary)
+                        ToolDetailBox(label = tr("输入", "Input"), text = inputSummary, onCopy = onCopy)
                     }
                     if (outputSummary.isNotEmpty()) {
-                        ToolDetailBox(label = tr("输出", "Output"), text = outputSummary)
+                        ToolDetailBox(label = tr("输出", "Output"), text = outputSummary, onCopy = onCopy)
                     }
                     if (inputSummary.isEmpty() && outputSummary.isEmpty()) {
                         Text(
@@ -645,14 +646,33 @@ private fun ToolStatusGlyph(status: DshnToolStatus) {
 }
 
 @Composable
-private fun ToolDetailBox(label: String, text: String) {
+private fun ToolDetailBox(label: String, text: String, onCopy: ((String) -> Unit)? = null) {
     val semantic = LocalDshnColors.current
     val cs = MaterialTheme.colorScheme
     val chunks = remember(text) { chunkTextForCompose(text, maxChunkChars = 2_400) }
-    Text(text = label, style = DshnType.LabelSmall, color = cs.onSurfaceVariant)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = DshnType.LabelSmall,
+            color = cs.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        if (onCopy != null) {
+            DshnCopyButton(
+                onCopy = { onCopy(text) },
+                contentDescription = tr("复制$label", "Copy $label"),
+                iconSize = 14.dp,
+                tint = cs.onSurfaceVariant
+            )
+        }
+    }
     Surface(
         shape = DshnShape.S,
         color = semantic.codeBg,
+        border = BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.7f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (chunks.size <= 1) {

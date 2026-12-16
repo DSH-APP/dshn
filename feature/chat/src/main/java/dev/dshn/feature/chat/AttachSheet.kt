@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.BottomSheetDefaults
@@ -77,7 +77,7 @@ internal fun AttachSheet(
                     onClick = onPickCamera
                 )
                 AttachTile(
-                    icon = Icons.Rounded.InsertDriveFile,
+                    icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
                     label = tr("文件", "File"),
                     tag = "attach_sheet_file",
                     modifier = Modifier.weight(1f),

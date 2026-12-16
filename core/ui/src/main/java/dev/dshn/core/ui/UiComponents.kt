@@ -42,8 +42,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import dev.dshn.core.ui.components.DshnCopyButton
 import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.components.DshnTypingDots
+import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.breathing
@@ -157,11 +158,92 @@ fun ThemeQuickToggleButton(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalDshnColors.current.isDark
-    IconButton(onClick = { onToggle(isDark) }, modifier = modifier.testTag("theme_quick_toggle")) {
+    val interactionSource = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = { onToggle(isDark) },
+        interactionSource = interactionSource,
+        modifier = modifier
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+            .testTag("theme_quick_toggle")
+    ) {
         Icon(
             imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
             contentDescription = if (isDark) strings.themeLight else strings.themeDark
         )
+    }
+}
+
+@Composable
+fun ThemeQuickToggleButton(
+    onToggle: (currentlyDark: Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalDshnColors.current.isDark
+    val interactionSource = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = { onToggle(isDark) },
+        interactionSource = interactionSource,
+        modifier = modifier
+            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+            .testTag("theme_quick_toggle")
+    ) {
+        Icon(
+            imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            contentDescription = if (isDark) tr("切换到浅色", "Switch to light") else tr("切换到深色", "Switch to dark")
+        )
+    }
+}
+
+/** Floating rounded snackbar matching DSHN tokens and hairline border discipline. */
+@Composable
+fun DshnSnackbar(
+    data: SnackbarData,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val semantic = LocalDshnColors.current
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshnSpace.ScreenEdge),
+        shape = DshnShape.M,
+        color = cs.inverseSurface,
+        border = BorderStroke(1.dp, if (semantic.isDark) semantic.cardBorder else Color.White.copy(alpha = 0.08f)),
+        shadowElevation = if (semantic.isDark) 4.dp else 8.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = DshnSpace.X4,
+                end = if (data.visuals.actionLabel != null) DshnSpace.X2 else DshnSpace.X4,
+                top = DshnSpace.X3,
+                bottom = DshnSpace.X3
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DshnSpace.X2)
+        ) {
+            Text(
+                text = data.visuals.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.inverseOnSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            data.visuals.actionLabel?.let { label ->
+                val actionInteraction = remember { MutableInteractionSource() }
+                TextButton(
+                    onClick = { data.performAction() },
+                    interactionSource = actionInteraction,
+                    modifier = Modifier.pressFeedback(actionInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.inversePrimary
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -513,10 +595,12 @@ fun InfoBanner(
     onSecondary: (() -> Unit)? = null
 ) {
     val (bg, fg, accent) = toneColors(tone)
+    val semantic = LocalDshnColors.current
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = bg,
-        shape = DshnShape.M
+        shape = DshnShape.M,
+        border = BorderStroke(1.dp, accent.copy(alpha = if (semantic.isDark) 0.28f else 0.18f))
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -561,10 +645,14 @@ fun InfoBanner(
                     }
                     if (actionLabel != null && onAction != null) {
                         Spacer(Modifier.width(4.dp))
+                        val actionInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = onAction,
+                            interactionSource = actionInteraction,
+                            shape = DshnShape.S,
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = bg),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier.pressFeedback(actionInteraction, DshnMotion.PressScale)
                         ) { Text(actionLabel) }
                     }
                 }

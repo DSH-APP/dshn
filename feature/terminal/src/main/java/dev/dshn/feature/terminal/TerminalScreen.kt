@@ -199,7 +199,7 @@ private fun TerminalOutputViewport(
         modifier = modifier,
         shape = DshnShape.M,
         color = semantic.terminalBg,
-        border = if (isRoot) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error) else null
+        border = if (isRoot) BorderStroke(1.5.dp, MaterialTheme.colorScheme.error) else BorderStroke(1.dp, semantic.cardBorder)
     ) {
         if (lines.isEmpty() && !running) {
             Box(
@@ -220,9 +220,14 @@ private fun TerminalOutputViewport(
                         color = semantic.terminalFg.copy(alpha = 0.7f),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    val heroInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = onStart,
-                        modifier = Modifier.testTag("terminal_start_hero_button")
+                        interactionSource = heroInteraction,
+                        shape = DshnShape.S,
+                        modifier = Modifier
+                            .pressFeedback(heroInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                            .testTag("terminal_start_hero_button")
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -393,14 +398,18 @@ private fun TerminalInputDock(
                         sendKey("$cmd\r")
                     })
                 )
+                val enterInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     enabled = running,
+                    interactionSource = enterInteraction,
                     onClick = {
                         val cmd = lineDraft
                         lineDraft = ""
                         sendKey("$cmd\r")
                     },
-                    modifier = Modifier.testTag("terminal_send_line_button")
+                    modifier = Modifier
+                        .pressFeedback(enterInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                        .testTag("terminal_send_line_button")
                 ) { Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = tr("回车", "Enter")) }
             }
             Spacer(Modifier.width(8.dp))

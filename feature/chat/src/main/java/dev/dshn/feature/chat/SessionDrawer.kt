@@ -1,7 +1,12 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -60,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
@@ -83,6 +90,7 @@ import dev.dshn.core.ui.components.DshnFilterChip
 import dev.dshn.core.ui.components.DshnSessionSkeletonList
 import dev.dshn.core.ui.components.DshnStaggeredMenuItem
 import dev.dshn.core.ui.components.DshnStatusDot
+import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
@@ -201,15 +209,37 @@ internal fun SessionDrawer(
                 }
             }
 
+            var searchFocused by remember { mutableStateOf(false) }
+            val searchTiming = currentMotionTiming()
+            val searchBorderColor by animateColorAsState(
+                targetValue = if (searchFocused) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.55f else 0.45f)
+                } else {
+                    semantic.cardBorder.copy(alpha = 0.72f)
+                },
+                animationSpec = searchTiming.tween(DshnMotion.Short),
+                label = "drawerSearchBorder"
+            )
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 shape = DshnShape.M,
-                color = semantic.subtleBg
+                color = semantic.subtleBg,
+                border = BorderStroke(1.dp, searchBorderColor)
             ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+                Row(
+                    Modifier
+                        .heightIn(min = 42.dp)
+                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (searchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    )
                     Spacer(Modifier.width(8.dp))
                     BasicTextField(
                         value = query,
@@ -217,7 +247,9 @@ internal fun SessionDrawer(
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { searchFocused = it.isFocused },
                         decorationBox = { inner ->
                             Box {
                                 if (query.isEmpty()) {
@@ -227,6 +259,29 @@ internal fun SessionDrawer(
                             }
                         }
                     )
+                    AnimatedVisibility(
+                        visible = query.isNotEmpty(),
+                        enter = fadeIn(searchTiming.tween(DshnMotion.Short)),
+                        exit = fadeOut(searchTiming.tween(DshnMotion.exitOf(DshnMotion.Short)))
+                    ) {
+                        val clearInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(DshnShape.Full)
+                                .pressFeedback(clearInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                                .clickable(interactionSource = clearInteraction, indication = null) { query = "" }
+                                .testTag("drawer_search_clear"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = tr("清空搜索", "Clear search"),
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
@@ -421,23 +476,32 @@ internal fun SessionDrawer(
                     RuntimeLifecycleState.ERROR -> AgentDotState.Error
                     RuntimeLifecycleState.STOPPED -> AgentDotState.Idle
                 }
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = DshnShape.S,
+                    color = semantic.subtleBg,
+                    border = BorderStroke(1.dp, semantic.cardBorder.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                 ) {
-                    DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        buildString {
-                            append(tr("运行环境：", "Runtime: "))
-                            append(stateText)
-                            if (envManifest.dshVersion.isNotBlank()) append(" · DSH ${envManifest.dshVersion}")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            buildString {
+                                append(tr("运行环境：", "Runtime: "))
+                                append(stateText)
+                                if (envManifest.dshVersion.isNotBlank()) append(" · DSH ${envManifest.dshVersion}")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

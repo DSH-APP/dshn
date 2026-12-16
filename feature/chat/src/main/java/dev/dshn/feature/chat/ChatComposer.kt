@@ -1,5 +1,13 @@
 package dev.dshn.feature.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -37,7 +46,6 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,13 +66,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,7 +106,9 @@ import dev.dshn.core.ui.components.DshnSwitch
 import dev.dshn.core.ui.components.DshnVoiceOrb
 import dev.dshn.core.ui.components.SendButtonMode
 import dev.dshn.core.ui.motion.DshnHaptic
+import dev.dshn.core.ui.motion.DshnHaptics
 import dev.dshn.core.ui.motion.DshnMotion
+import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.motion.pressFeedback
 import dev.dshn.core.ui.tr
 import java.util.Locale
@@ -122,6 +134,13 @@ internal fun optionKind(opt: AcpConfigOption): String {
 
 internal fun currentChoiceName(opt: AcpConfigOption): String =
     opt.choices.firstOrNull { it.value == opt.currentValue }?.name ?: opt.currentValue
+
+/**
+ * Whether the pinned context indicator in the composer toolbar has comfortable room to display the
+ * percentage label next to the ring without squeezing the approval + plan chips.
+ */
+internal fun shouldShowContextPercentInToolbar(screenWidthDp: Int, fontScale: Float): Boolean =
+    screenWidthDp >= 440 && fontScale <= 1.15f
 
 @Composable
 internal fun SlashSuggestions(input: String, commands: List<SlashCommandDescriptor>, onPick: (String) -> Unit) {
@@ -229,12 +248,32 @@ internal fun Composer(
     onStop: () -> Unit
 ) {
     val semantic = LocalDshnColors.current
+    val timing = currentMotionTiming()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     var attachMenuExpanded by remember { mutableStateOf(false) }
-    // Below ~400dp (or with large fonts) the toolbar has no room for the percentage text next to
-    // the approval chip, so the context indicator shrinks to its ring; the popup shows the number.
-    val showContextPercent = configuration.screenWidthDp >= 400 && configuration.fontScale <= 1.15f
+    var inputFocused by remember { mutableStateOf(false) }
+    val showContextPercent = shouldShowContextPercentInToolbar(configuration.screenWidthDp, configuration.fontScale)
+    val composerBorderColor by animateColorAsState(
+        targetValue = when {
+            voiceState.recording -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            inputFocused && enabled -> MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.55f else 0.45f)
+            else -> semantic.cardBorder
+        },
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "composerBorder"
+    )
+    val stripEnter = if (timing.reduce) {
+        fadeIn(tween(timing.reducedFade(), easing = LinearEasing))
+    } else {
+        expandVertically(timing.spring(DshnMotion.Gentle)) + fadeIn(timing.tween(DshnMotion.Short, DshnMotion.Enter))
+    }
+    val stripExit = if (timing.reduce) {
+        fadeOut(tween(timing.reducedFade(), easing = LinearEasing))
+    } else {
+        shrinkVertically(timing.tween(DshnMotion.exitOf(DshnMotion.Medium), DshnMotion.Exit)) +
+            fadeOut(timing.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit))
+    }
     Surface(
         modifier = Modifier
             .onSizeChanged { with(density) { onHeight(it.height.toDp() + 16.dp) } }
@@ -245,12 +284,16 @@ internal fun Composer(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = DshnShape.XL,
         color = semantic.composerBg,
-        border = BorderStroke(1.dp, semantic.cardBorder),
-        shadowElevation = if (semantic.isDark) 0.dp else 3.dp
+        border = BorderStroke(1.dp, composerBorderColor),
+        shadowElevation = if (semantic.isDark) 0.dp else if (inputFocused) 5.dp else 3.dp
     ) {
         Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
             // Pending Vision image attachments + container file uploads strip
-            if (pendingImages.isNotEmpty() || attachingImage || pendingFiles.isNotEmpty() || attachingFile) {
+            AnimatedVisibility(
+                visible = pendingImages.isNotEmpty() || attachingImage || pendingFiles.isNotEmpty() || attachingFile,
+                enter = stripEnter,
+                exit = stripExit
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -293,7 +336,11 @@ internal fun Composer(
             }
 
             // Live Voice Recording / Transcribing bar (DSH 0.3.0-rc.1 voice input)
-            if (voiceState.recording || voiceState.transcribing) {
+            AnimatedVisibility(
+                visible = voiceState.recording || voiceState.transcribing,
+                enter = stripEnter,
+                exit = stripExit
+            ) {
                 Surface(
                     shape = DshnShape.M,
                     color = if (voiceState.recording) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
@@ -379,7 +426,11 @@ internal fun Composer(
             // alongside the one-time auto-switch banner from VoiceManager; CLOUD mode never auto-switches
             // and relies entirely on this inline action.
             val voiceCloudFailedError = voiceState.error
-            if (!voiceState.recording && !voiceState.transcribing && voiceState.cloudAsrFailed && voiceCloudFailedError != null) {
+            AnimatedVisibility(
+                visible = !voiceState.recording && !voiceState.transcribing && voiceState.cloudAsrFailed && voiceCloudFailedError != null,
+                enter = stripEnter,
+                exit = stripExit
+            ) {
                 Surface(
                     shape = DshnShape.S,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
@@ -393,7 +444,7 @@ internal fun Composer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            voiceCloudFailedError,
+                            voiceCloudFailedError.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             maxLines = 3,
@@ -420,6 +471,7 @@ internal fun Composer(
                 maxLines = 6,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { inputFocused = it.isFocused }
                     .padding(start = 4.dp, top = 8.dp, bottom = 6.dp, end = 8.dp)
                     .testTag("chat_composer_input"),
                 decorationBox = { inner ->
@@ -464,7 +516,7 @@ internal fun Composer(
                     ComposerChipScroller(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 2.dp, end = 6.dp),
+                            .padding(start = 2.dp, end = 4.dp),
                         rowTag = "composer_action_chips",
                         hintTag = "composer_action_chips_scroll_hint"
                     ) {
@@ -489,18 +541,20 @@ internal fun Composer(
                                 key(opt.id) { OptionMenuChip(opt, onSetOption) }
                             }
                         }
-                        if (usageSize > 0L || sessionAttached) {
-                            ContextUsageMenuChip(
-                                used = usageUsed,
-                                size = usageSize,
-                                snapshot = contextInspect,
-                                loading = contextInspectLoading,
-                                error = contextInspectError,
-                                onInspect = onInspectContext,
-                                onCopy = onCopy,
-                                showPercent = showContextPercent
-                            )
-                        }
+                    }
+                    // Pin the context ring outside the horizontal scroller so it stays cleanly
+                    // visible on 360dp-393dp phones instead of sitting clipped under the scroll fade.
+                    if (usageSize > 0L || sessionAttached) {
+                        ContextUsageMenuChip(
+                            used = usageUsed,
+                            size = usageSize,
+                            snapshot = contextInspect,
+                            loading = contextInspectLoading,
+                            error = contextInspectError,
+                            onInspect = onInspectContext,
+                            onCopy = onCopy,
+                            showPercent = showContextPercent
+                        )
                     }
                 } else {
                     Spacer(Modifier.weight(1f))
@@ -515,7 +569,7 @@ internal fun Composer(
                         onStartSystemDictation = onStartSystemDictation,
                         onStopSpeaking = onStopSpeaking
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(2.dp))
                 }
                 val hasDraftOrAttachments = value.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()
                 val buttonMode = when {
@@ -718,13 +772,13 @@ private fun VoiceSettingsIconButton(
             shape = CircleShape,
             color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
             modifier = Modifier
-                .size(40.dp)
+                .size(36.dp)
                 .pressFeedback(voiceBtnInteraction, DshnMotion.PressScale)
                 .testTag("chat_voice_menu_chip")
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    if (activeSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                    if (activeSpeaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
                     contentDescription = label,
                     modifier = Modifier.size(20.dp),
                     tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -862,30 +916,50 @@ private fun PlanModeToggleChip(
 ) {
     val semantic = LocalDshnColors.current
     val cs = MaterialTheme.colorScheme
+    val timing = currentMotionTiming()
+    val view = LocalView.current
     val active = state.effectiveActive
     val isPending = state.pending != null && state.pending != state.active
     val interaction = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (active) cs.primaryContainer.copy(alpha = 0.82f) else semantic.subtleBg,
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "planChipBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) cs.primary.copy(alpha = 0.55f) else semantic.cardBorder,
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "planChipBorder"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (active) cs.primary else cs.onSurfaceVariant,
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "planChipContent"
+    )
     Surface(
-        onClick = onToggle,
+        onClick = {
+            DshnHaptics.toggle(view, !active)
+            onToggle()
+        },
         interactionSource = interaction,
         shape = DshnShape.Full,
-        color = if (active) cs.primaryContainer.copy(alpha = 0.78f) else semantic.subtleBg,
-        border = BorderStroke(1.dp, if (active) cs.primary.copy(alpha = 0.55f) else semantic.cardBorder),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .height(32.dp)
             .pressFeedback(interaction, DshnMotion.PressScale)
             .testTag("chat_plan_mode_chip")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
+            modifier = Modifier.padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 Icons.Rounded.EditNote,
                 contentDescription = null,
-                tint = if (active) cs.primary else cs.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = when {
@@ -894,7 +968,7 @@ private fun PlanModeToggleChip(
                     else -> tr("计划", "Plan")
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = if (active) cs.primary else cs.onSurfaceVariant,
+                color = contentColor,
                 maxLines = 1
             )
         }

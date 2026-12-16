@@ -1,6 +1,8 @@
 package dev.dshn.feature.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import dev.dshn.app.runtime.UiGoalState
 import dev.dshn.app.runtime.UiTodoItem
 import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.components.AgentDotState
 import dev.dshn.core.ui.components.DshnStatusDot
@@ -55,6 +58,7 @@ import dev.dshn.core.ui.components.DshnTaskRail
 import dev.dshn.core.ui.components.TaskRailCometTone
 import dev.dshn.core.ui.components.TaskRailNodeState
 import dev.dshn.core.ui.components.TaskRailStep
+import dev.dshn.core.ui.motion.DshnHaptic
 import dev.dshn.core.ui.motion.DshnMotion
 import dev.dshn.core.ui.motion.currentMotionTiming
 import dev.dshn.core.ui.motion.pressFeedback
@@ -73,32 +77,50 @@ internal fun SessionActivityStrip(
     onControlGoal: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (goal == null && todos.isEmpty()) return
     val timing = currentMotionTiming()
-    Column(
+    val visible = goal != null || todos.isNotEmpty()
+    val enterAnim = if (timing.reduce) {
+        fadeIn(tween(timing.reducedFade(), easing = LinearEasing))
+    } else {
+        expandVertically(timing.spring(DshnMotion.Gentle)) + fadeIn(timing.tween(DshnMotion.Short, DshnMotion.Enter))
+    }
+    val exitAnim = if (timing.reduce) {
+        fadeOut(tween(timing.reducedFade(), easing = LinearEasing))
+    } else {
+        shrinkVertically(timing.tween(DshnMotion.exitOf(DshnMotion.Medium), DshnMotion.Exit)) +
+            fadeOut(timing.tween(DshnMotion.exitOf(DshnMotion.Short), DshnMotion.Exit))
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = enterAnim,
+        exit = exitAnim,
         modifier = modifier
-            .fillMaxWidth()
-            .wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = 760.dp)
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (goal != null) {
-            GoalStatusCard(
-                goal = goal,
-                streaming = streaming,
-                onPause = { onControlGoal("pause") },
-                onResume = { onControlGoal("resume") },
-                onClear = { onControlGoal("clear") }
-            )
-        }
-        if (todos.isNotEmpty()) {
-            TodoTaskRailCard(
-                todos = todos,
-                streaming = streaming,
-                expandSpec = timing.tween(DshnMotion.Medium)
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (goal != null) {
+                GoalStatusCard(
+                    goal = goal,
+                    streaming = streaming,
+                    onPause = { onControlGoal("pause") },
+                    onResume = { onControlGoal("resume") },
+                    onClear = { onControlGoal("clear") }
+                )
+            }
+            if (todos.isNotEmpty()) {
+                TodoTaskRailCard(
+                    todos = todos,
+                    streaming = streaming,
+                    expandSpec = timing.tween(DshnMotion.Medium)
+                )
+            }
         }
     }
 }
@@ -175,38 +197,53 @@ private fun GoalStatusCard(
                     }
                 }
                 if (goal.phase.equals("active", ignoreCase = true)) {
+                    val pauseInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onPause,
-                        modifier = Modifier.size(28.dp).testTag("chat_goal_pause")
+                        interactionSource = pauseInteraction,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .pressFeedback(pauseInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                            .testTag("chat_goal_pause")
                     ) {
                         Icon(
                             Icons.Rounded.Pause,
                             contentDescription = tr("暂停目标", "Pause goal"),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = cs.onSurfaceVariant
                         )
                     }
                 } else if (goal.phase.equals("paused", ignoreCase = true) || goal.phase.equals("blocked", ignoreCase = true)) {
+                    val resumeInteraction = remember { MutableInteractionSource() }
                     IconButton(
                         onClick = onResume,
-                        modifier = Modifier.size(28.dp).testTag("chat_goal_resume")
+                        interactionSource = resumeInteraction,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .pressFeedback(resumeInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                            .testTag("chat_goal_resume")
                     ) {
                         Icon(
                             Icons.Rounded.PlayArrow,
                             contentDescription = tr("继续目标", "Resume goal"),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = cs.primary
                         )
                     }
                 }
+                val clearInteraction = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onClear,
-                    modifier = Modifier.size(28.dp).testTag("chat_goal_clear")
+                    interactionSource = clearInteraction,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .pressFeedback(clearInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
+                        .testTag("chat_goal_clear")
                 ) {
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = tr("清除目标", "Clear goal"),
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(17.dp),
                         tint = cs.onSurfaceVariant
                     )
                 }
@@ -330,7 +367,7 @@ private fun TodoTaskRailCard(
                 ) {
                     Text(
                         text = "$completedCount/${todos.size}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = DshnType.NumberSmall,
                         color = if (completedCount == todos.size) cs.primary else cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )

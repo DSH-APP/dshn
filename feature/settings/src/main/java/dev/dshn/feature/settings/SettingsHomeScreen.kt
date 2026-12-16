@@ -1,7 +1,10 @@
 package dev.dshn.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BugReport
@@ -39,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.data.AppLocaleMode
@@ -54,6 +58,7 @@ import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.SwitchRow
+import dev.dshn.core.ui.ThemeQuickToggleButton
 import dev.dshn.core.ui.acpApprovalPolicyLabel
 import dev.dshn.core.ui.appVersionName
 import dev.dshn.core.ui.motion.rememberSystemAnimationsEnabled
@@ -85,6 +90,7 @@ internal fun runtimeStateText(state: RuntimeLifecycleState): Pair<String, PillTo
     RuntimeLifecycleState.ERROR -> tr("出错", "Error") to PillTone.ERROR
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsHomeScreen(
     vm: SettingsViewModel,
@@ -127,13 +133,25 @@ fun SettingsHomeScreen(
         AppLocaleMode.SYSTEM -> tr("跟随系统", "System")
     }
 
-    SecondaryScaffold(title = tr("设置", "Settings"), onBack = onBack) { inner ->
+    SecondaryScaffold(
+        title = tr("设置", "Settings"),
+        onBack = onBack,
+        actions = {
+            ThemeQuickToggleButton(
+                onToggle = { currentlyDark ->
+                    vm.setThemeMode(if (currentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK)
+                }
+            )
+        }
+    ) { inner ->
         SettingsList(inner) {
             item {
                 val semantic = LocalDshnColors.current
+                val cs = MaterialTheme.colorScheme
                 Surface(
                     shape = DshnShape.L,
                     color = semantic.heroBg,
+                    border = BorderStroke(1.dp, cs.primary.copy(alpha = if (semantic.isDark) 0.24f else 0.14f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(18.dp)) {
@@ -148,12 +166,15 @@ fun SettingsHomeScreen(
                                         if (manifest.dshVersion.isNotBlank()) append(" · DSH ").append(manifest.dshVersion)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = cs.onSurfaceVariant
                                 )
                             }
                         }
                         Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             val credPillLabel = when {
                                 hasDeepSeekAccount && hasApiKey -> tr("官方账号 + Key", "Account + Key")
                                 hasDeepSeekAccount -> tr("DeepSeek 账号已登录", "DeepSeek signed in")
@@ -180,12 +201,29 @@ fun SettingsHomeScreen(
                                 runtime.state == RuntimeLifecycleState.ERROR -> AgentDotState.Error
                                 else -> AgentDotState.Idle
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = rt)
-                                StatusPill(rt, tone, showDot = false)
+                            val (rtBg, rtFg) = when (tone) {
+                                PillTone.SUCCESS -> semantic.successContainer to semantic.onSuccessContainer
+                                PillTone.INFO -> cs.primaryContainer to cs.onPrimaryContainer
+                                PillTone.WARNING -> semantic.warningContainer to semantic.onWarningContainer
+                                PillTone.ERROR -> cs.errorContainer to cs.onErrorContainer
+                                PillTone.NEUTRAL -> cs.surfaceVariant to cs.onSurfaceVariant
+                            }
+                            Surface(color = rtBg, shape = DshnShape.Full) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = rt)
+                                    Text(
+                                        text = rt,
+                                        color = rtFg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

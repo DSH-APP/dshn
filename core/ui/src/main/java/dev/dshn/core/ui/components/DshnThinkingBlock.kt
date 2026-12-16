@@ -3,6 +3,7 @@ package dev.dshn.core.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -140,6 +141,15 @@ fun DshnThinkingBlock(
         animationSpec = timing.tween(DshnMotion.Medium),
         label = "thinkBg"
     )
+    val surfaceBorderColor by animateColorAsState(
+        targetValue = if (live) {
+            palette.think.copy(alpha = if (semantic.isDark) 0.36f else 0.24f)
+        } else {
+            semantic.cardBorder.copy(alpha = 0.88f)
+        },
+        animationSpec = timing.tween(DshnMotion.Medium),
+        label = "thinkBorder"
+    )
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = timing.spring(DshnMotion.Snappy),
@@ -167,6 +177,7 @@ fun DshnThinkingBlock(
         Surface(
             shape = DshnShape.S,
             color = surfaceBg,
+            border = BorderStroke(1.dp, surfaceBorderColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)

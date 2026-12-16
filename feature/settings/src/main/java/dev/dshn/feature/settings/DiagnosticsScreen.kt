@@ -1,9 +1,10 @@
 package dev.dshn.feature.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Animation
@@ -19,20 +20,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnShape
+import dev.dshn.core.ui.DshnType
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsDivider
 import dev.dshn.core.ui.SettingsGroup
 import dev.dshn.core.ui.SettingsRow
+import dev.dshn.core.ui.components.DshnCopyButton
 import dev.dshn.core.ui.tr
-import dev.dshn.core.ui.DshnShape
-import dev.dshn.core.ui.DshnType
 
 @Composable
 fun DiagnosticsScreen(
@@ -88,22 +89,39 @@ fun DiagnosticsScreen(
                 }
             }
             item {
-                Text(
-                    tr("运行日志（最近 ${logs.size} 行）", "Runtime log (last ${logs.size} lines)"),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-                )
+                val visibleLogs = remember(logs) { logs.takeLast(150).joinToString("\n") }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tr("运行日志（最近 ${logs.size} 行）", "Runtime log (last ${logs.size} lines)"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (logs.isNotEmpty()) {
+                        DshnCopyButton(
+                            onCopy = { vm.copyToClipboard("runtime logs", visibleLogs) },
+                            contentDescription = tr("复制运行日志", "Copy runtime logs"),
+                            iconSize = 16.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Surface(
                     shape = DshnShape.M,
                     color = semantic.terminalBg,
+                    border = BorderStroke(1.dp, semantic.cardBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp)
                 ) {
                     SelectionContainer {
                         Text(
-                            if (logs.isEmpty()) tr("暂无日志", "No logs yet") else logs.takeLast(150).joinToString("\n"),
+                            if (logs.isEmpty()) tr("暂无日志", "No logs yet") else visibleLogs,
                             color = semantic.terminalFg,
                             style = DshnType.CodeSmall,
                             modifier = Modifier.padding(12.dp)

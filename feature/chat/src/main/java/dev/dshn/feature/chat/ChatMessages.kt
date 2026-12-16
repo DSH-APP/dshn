@@ -11,7 +11,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +27,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,8 +42,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -54,7 +60,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,9 +74,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -79,7 +84,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -89,6 +98,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiToolCall
@@ -213,22 +224,35 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
                 modifier = Modifier.riseIn(index = 1)
             )
             Spacer(Modifier.height(14.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            val semantic = LocalDshnColors.current
+            Surface(
+                shape = DshnShape.Full,
+                color = semantic.subtleBg,
+                border = BorderStroke(1.dp, semantic.cardBorder),
                 modifier = Modifier.riseIn(index = 2)
             ) {
-                Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    cwdLine,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        cwdLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Spacer(Modifier.height(28.dp))
-            // 2 x 2 grid of equal-width pills so the four suggestions line up in columns.
+            Spacer(Modifier.height(24.dp))
+            // 2 x 2 grid of compact suggestion cards showing icon badge, title and concise subtitle.
             suggestions.chunked(2).forEachIndexed { rowIdx, rowItems ->
                 Row(
                     modifier = Modifier
@@ -237,7 +261,7 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     for (s in rowItems) {
-                        SuggestionPill(s = s, enabled = enabled, modifier = Modifier.weight(1f)) { onPick(s.prompt) }
+                        SuggestionCard(s = s, enabled = enabled, modifier = Modifier.weight(1f)) { onPick(s.prompt) }
                     }
                     if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -250,38 +274,60 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
 }
 
 @Composable
-private fun SuggestionPill(s: Suggestion, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun SuggestionCard(s: Suggestion, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val semantic = LocalDshnColors.current
+    val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val iconTint = if (enabled) cs.primary else cs.outline
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = DshnShape.Full,
-        color = MaterialTheme.colorScheme.surface,
+        shape = DshnShape.M,
+        color = cs.surface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 76.dp)
             .pressFeedback(
                 interactionSource = interactionSource,
                 pressedScale = DshnMotion.PressScaleLarge,
                 haptic = DshnHaptic.KeyTap
             )
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                s.icon,
-                contentDescription = null,
-                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(18.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = DshnShape.XS,
+                    color = iconTint.copy(alpha = 0.12f),
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            s.icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    s.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (enabled) cs.onSurface else cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
-                s.title,
-                style = MaterialTheme.typography.labelLarge,
+                s.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -654,7 +700,8 @@ private fun AssistantMessage(
                         outputSummary = tool.outputSummary,
                         startedAtMs = tool.startedAtMs,
                         finishedAtMs = tool.finishedAtMs,
-                        icon = toolIconFor(tool)
+                        icon = toolIconFor(tool),
+                        onCopy = onCopy
                     )
                 }
             )
@@ -742,9 +789,10 @@ private fun AssistantFooter(
             )
         }
     } else if (msg.text.isNotEmpty()) {
+        // Visually align the first action icon flush with the message prose while preserving 48dp touch targets.
         Row(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = modifier.offset(x = (-12).dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DshnCopyButton(
@@ -757,7 +805,7 @@ private fun AssistantFooter(
                 }
             } else {
                 MessageActionIcon(
-                    icon = if (isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                    icon = if (isSpeaking) Icons.Rounded.StopCircle else Icons.AutoMirrored.Rounded.VolumeUp,
                     desc = if (isSpeaking) tr("停止朗读", "Stop reading") else tr("朗读回复", "Read aloud"),
                     tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 ) { onToggleReadAloud() }
@@ -785,6 +833,8 @@ private fun toolIconFor(tool: UiToolCall): ImageVector {
 
 @Composable
 private fun MessageImagesRow(images: List<UiImageAttachment>) {
+    val semantic = LocalDshnColors.current
+    var previewImage by remember { mutableStateOf<UiImageAttachment?>(null) }
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -795,15 +845,24 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
                 // Decoded off the main thread at display size; a neutral tile holds the space meanwhile
                 // and marks a history picture DSH could no longer read.
                 val thumb = rememberAttachmentThumbnailState(img, targetPx)
+                val interaction = remember { MutableInteractionSource() }
                 if (thumb is ThumbnailState.Ready) {
-                    Image(
-                        bitmap = thumb.bitmap,
-                        contentDescription = img.displayName.ifBlank { "Image" },
-                        contentScale = ContentScale.Crop,
+                    Surface(
+                        onClick = { previewImage = img },
+                        interactionSource = interaction,
+                        shape = DshnShape.M,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
                         modifier = Modifier
                             .size(136.dp)
-                            .clip(DshnShape.M)
-                    )
+                            .pressFeedback(interaction, DshnMotion.PressScaleLarge, haptic = DshnHaptic.KeyTap)
+                    ) {
+                        Image(
+                            bitmap = thumb.bitmap,
+                            contentDescription = img.displayName.ifBlank { tr("查看图片", "View image") },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier
@@ -820,6 +879,118 @@ private fun MessageImagesRow(images: List<UiImageAttachment>) {
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+    previewImage?.let { target ->
+        ImagePreviewDialog(image = target, onDismiss = { previewImage = null })
+    }
+}
+
+@Composable
+private fun ImagePreviewDialog(image: UiImageAttachment, onDismiss: () -> Unit) {
+    val fullPx = with(LocalDensity.current) { 560.dp.roundToPx().coerceIn(1024, 2048) }
+    val state = rememberAttachmentThumbnailState(image, fullPx)
+    var scale by remember(image.id) { mutableFloatStateOf(1f) }
+    var pan by remember(image.id) { mutableStateOf(Offset.Zero) }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(image.id) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+                            scale = nextScale
+                            pan = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    x = (pan.x + panChange.x).coerceIn(-600f * nextScale, 600f * nextScale),
+                                    y = (pan.y + panChange.y).coerceIn(-600f * nextScale, 600f * nextScale)
+                                )
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                when (state) {
+                    is ThumbnailState.Ready -> Image(
+                        bitmap = state.bitmap,
+                        contentDescription = image.displayName.ifBlank { tr("图片预览", "Image preview") },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = pan.x
+                                translationY = pan.y
+                            }
+                    )
+                    is ThumbnailState.Loading -> CircularProgressIndicator(color = Color.White)
+                    is ThumbnailState.Failed -> Icon(
+                        Icons.Rounded.BrokenImage,
+                        contentDescription = tr("图片无法加载", "Image unavailable"),
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .align(Alignment.TopCenter),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (image.displayName.isNotBlank()) {
+                    Text(
+                        text = image.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                val closeInteraction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = onDismiss,
+                    interactionSource = closeInteraction,
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .size(44.dp)
+                        .pressFeedback(closeInteraction, DshnMotion.PressScale)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = tr("关闭预览", "Close preview"),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

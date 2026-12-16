@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -286,7 +287,7 @@ fun MarkdownText(
 ) {
     val semantic = LocalDshnColors.current
     val linkColor = MaterialTheme.colorScheme.primary
-    val inlineCodeBg = if (semantic.isDark) Color(0x33FFFFFF) else Color(0x14000000)
+    val inlineCodeBg = if (semantic.isDark) Color(0xFF282C38) else Color(0xFFEBEEF7)
     val blocks = remember(text) { parseMarkdown(text) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -313,7 +314,7 @@ fun MarkdownText(
                             else -> MaterialTheme.typography.titleSmall
                         },
                         color = color,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 4.dp)
                     )
                 }
                 is MdBlock.ListItem -> {
@@ -324,7 +325,7 @@ fun MarkdownText(
                         Text(
                             block.marker,
                             style = style,
-                            color = if (block.ordered) color else MaterialTheme.colorScheme.primary,
+                            color = if (block.ordered) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.width(if (block.ordered) 26.dp else 16.dp)
                         )
                         Text(annotated, style = style, color = color)
@@ -332,13 +333,16 @@ fun MarkdownText(
                 }
                 is MdBlock.Quote -> {
                     val chunks = remember(block.text) { chunkTextForCompose(block.text, maxChunkChars = 4_000) }
-                    val barColor = semantic.thinkingBar
+                    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = if (semantic.isDark) 0.65f else 0.50f)
+                    val quoteBg = semantic.subtleBg.copy(alpha = if (semantic.isDark) 0.72f else 0.65f)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(DshnShape.XS)
+                            .background(quoteBg)
                             .drawBehind {
                                 val barW = 3.dp.toPx()
-                                val r = 2.dp.toPx()
+                                val r = 1.5.dp.toPx()
                                 drawRoundRect(
                                     color = barColor,
                                     topLeft = Offset.Zero,
@@ -346,7 +350,7 @@ fun MarkdownText(
                                     cornerRadius = CornerRadius(r, r)
                                 )
                             }
-                            .padding(start = 13.dp)
+                            .padding(start = 13.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (chunk in chunks) {
@@ -383,31 +387,35 @@ fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 2.dp),
+                    .background(semantic.subtleBg.copy(alpha = if (semantic.isDark) 0.9f else 0.85f))
+                    .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     lang.ifBlank { "code" },
-                    style = MaterialTheme.typography.labelSmall,
+                    style = DshnType.CodeSmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
                 )
                 if (onCopy != null) {
                     dev.dshn.core.ui.components.DshnCopyButton(
                         onCopy = { onCopy(code) },
                         contentDescription = tr("复制代码", "Copy code"),
-                        iconSize = 16.dp,
+                        iconSize = 15.dp,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.7f))
             val codeChunks = remember(code) { chunkTextForCompose(code, maxChunkChars = 4_000) }
             if (codeChunks.size <= 1) {
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Text(
                         code,
@@ -421,7 +429,7 @@ fun CodeBlock(lang: String, code: String, onCopy: ((String) -> Unit)?) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     itemsIndexed(codeChunks, key = { idx, _ -> idx }) { _, chunk ->
@@ -463,15 +471,18 @@ private fun MarkdownTable(table: MdBlock.Table, codeBg: Color, linkColor: Color)
                     Text(
                         inlineMarkdown(table.header.getOrNull(c).orEmpty(), codeBg, linkColor),
                         style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .width(widths[c])
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
                 }
             }
-            for (row in table.rows) {
+            table.rows.forEachIndexed { rowIdx, row ->
                 HorizontalDivider(modifier = Modifier.width(totalWidth), color = semantic.cardBorder)
-                Row {
+                val rowBg = if (rowIdx % 2 == 1) semantic.subtleBg.copy(alpha = 0.38f) else Color.Transparent
+                Row(Modifier.background(rowBg)) {
                     for (c in 0 until colCount) {
                         Text(
                             inlineMarkdown(row.getOrNull(c).orEmpty(), codeBg, linkColor),
