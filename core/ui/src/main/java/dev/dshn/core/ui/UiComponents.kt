@@ -417,17 +417,31 @@ fun SettingsGroup(
     title: String?,
     modifier: Modifier = Modifier,
     footer: String? = null,
+    headerAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val semantic = LocalDshnColors.current
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!title.isNullOrBlank()) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
-            )
+        if (!title.isNullOrBlank() || headerAction != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                headerAction?.invoke()
+            }
         }
         Surface(
             shape = DshnShape.L,
@@ -440,9 +454,9 @@ fun SettingsGroup(
         if (!footer.isNullOrBlank()) {
             Text(
                 text = footer,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp)
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)
             )
         }
     }
@@ -477,6 +491,7 @@ fun SettingsRow(
     icon: ImageVector? = null,
     iconTint: Color = MaterialTheme.colorScheme.primary,
     subtitle: String? = null,
+    value: String? = null,
     enabled: Boolean = true,
     showChevron: Boolean = true,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -487,7 +502,7 @@ fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 52.dp)
             .then(
                 if (onClick != null) {
                     Modifier
@@ -516,15 +531,28 @@ fun SettingsRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         if (trailing != null) {
             Spacer(Modifier.width(8.dp))
             trailing()
         }
         if (onClick != null && showChevron) {
+            Spacer(Modifier.width(2.dp))
             Icon(
                 Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,

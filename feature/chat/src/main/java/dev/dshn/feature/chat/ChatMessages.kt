@@ -146,7 +146,7 @@ internal fun EmptyChatState(cwd: String, enabled: Boolean, onPick: (String) -> U
         Suggestion(
             Icons.Rounded.Memory,
             tr("看看环境", "Check the system"),
-            tr("系统、Node 与 DSH 版本", "OS, Node and DSH versions"),
+            tr("系统、Node 与 DSH", "OS, Node and DSH"),
             tr(
                 "检查当前运行环境：系统版本、Node 版本、DSH 版本和可用磁盘空间，用表格总结。",
                 "Check the current environment: OS version, Node version, DSH version and free disk space. Summarize in a table."

@@ -50,6 +50,7 @@ import dev.dshn.app.data.AppThemeMode
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BrandMark
 import dev.dshn.core.ui.ChoiceDialog
+import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.LocalDshnColors
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
@@ -59,14 +60,12 @@ import dev.dshn.core.ui.SettingsRow
 import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.SwitchRow
 import dev.dshn.core.ui.ThemeQuickToggleButton
-import dev.dshn.core.ui.acpApprovalPolicyLabel
 import dev.dshn.core.ui.appVersionName
+import dev.dshn.core.ui.components.AgentDotState
+import dev.dshn.core.ui.components.DshnStatusDot
 import dev.dshn.core.ui.motion.rememberSystemAnimationsEnabled
 import dev.dshn.core.ui.tierLabel
 import dev.dshn.core.ui.tr
-import dev.dshn.core.ui.DshnShape
-import dev.dshn.core.ui.components.AgentDotState
-import dev.dshn.core.ui.components.DshnStatusDot
 
 @Composable
 internal fun SettingsList(inner: PaddingValues, content: LazyListScope.() -> Unit) {
@@ -75,7 +74,7 @@ internal fun SettingsList(inner: PaddingValues, content: LazyListScope.() -> Uni
             .fillMaxSize()
             .padding(inner),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         content = content
     )
 }
@@ -132,6 +131,7 @@ fun SettingsHomeScreen(
         AppLocaleMode.EN -> "English"
         AppLocaleMode.SYSTEM -> tr("跟随系统", "System")
     }
+    val versionText = remember(ctx) { "v${appVersionName(ctx)}" }
 
     SecondaryScaffold(
         title = tr("设置", "Settings"),
@@ -154,15 +154,15 @@ fun SettingsHomeScreen(
                     border = BorderStroke(1.dp, cs.primary.copy(alpha = if (semantic.isDark) 0.24f else 0.14f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.padding(18.dp)) {
+                    Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            BrandMark(size = 48.dp)
-                            Spacer(Modifier.width(14.dp))
+                            BrandMark(size = 44.dp)
+                            Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("DSHN", style = MaterialTheme.typography.titleLarge)
+                                Text("DSHN", style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     buildString {
-                                        append("v").append(appVersionName(ctx))
+                                        append(versionText)
                                         if (manifest.dshVersion.isNotBlank()) append(" · DSH ").append(manifest.dshVersion)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -170,17 +170,17 @@ fun SettingsHomeScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(12.dp))
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             val credPillLabel = when {
                                 hasDeepSeekAccount && hasApiKey -> tr("官方账号 + Key", "Account + Key")
-                                hasDeepSeekAccount -> tr("DeepSeek 账号已登录", "DeepSeek signed in")
-                                hasApiKey -> tr("官方 API Key 已设置", "API key set")
-                                hasThirdParty -> tr("第三方 OpenAI 已配置", "Third-party ready")
-                                else -> tr("未配置模型凭证", "No model key")
+                                hasDeepSeekAccount -> tr("官方账号已登录", "Signed in")
+                                hasApiKey -> tr("官方 Key 已设置", "API key set")
+                                hasThirdParty -> tr("第三方接口就绪", "3rd-party ready")
+                                else -> tr("未配置凭证", "No model key")
                             }
                             StatusPill(
                                 credPillLabel,
@@ -189,7 +189,7 @@ fun SettingsHomeScreen(
                             )
                             val runtimeUp = runtime.state == RuntimeLifecycleState.HEALTHY || runtime.state == RuntimeLifecycleState.DEGRADED
                             val (rt, tone) = when {
-                                envInstall.inProgress -> tr("正在初始化环境 ${(envInstall.fraction * 100).toInt()}%", "Unpacking ${(envInstall.fraction * 100).toInt()}%") to PillTone.INFO
+                                envInstall.inProgress -> tr("初始化 ${(envInstall.fraction * 100).toInt()}%", "Unpacking ${(envInstall.fraction * 100).toInt()}%") to PillTone.INFO
                                 !manifest.rootfsReady && !runtimeUp -> tr("环境未就绪", "Env not ready") to PillTone.WARNING
                                 else -> runtimeStateText(runtime.state)
                             }
@@ -229,93 +229,104 @@ fun SettingsHomeScreen(
                     }
                 }
             }
+
             item {
                 val systemAnimationsOn = rememberSystemAnimationsEnabled()
                 SettingsGroup(
-                    tr("常规", "General"),
+                    tr("外观与交互", "Display & motion"),
                     footer = if (!systemAnimationsOn) {
-                        tr(
-                            "系统已开启「移除动画」，当前全局按减少动效显示。",
-                            "System animations are turned off, so reduced motion is active app-wide."
-                        )
+                        tr("系统已开启「移除动画」，当前全局按减少动效显示。", "System animations are off; reduced motion is active.")
                     } else null
                 ) {
-                    SettingsRow(tr("外观", "Appearance"), icon = Icons.Rounded.Palette, subtitle = themeName, onClick = { showTheme = true })
+                    SettingsRow(
+                        tr("外观", "Appearance"),
+                        icon = Icons.Rounded.Palette,
+                        value = themeName,
+                        onClick = { showTheme = true }
+                    )
                     SettingsDivider()
-                    SettingsRow(tr("语言", "Language"), icon = Icons.Rounded.Language, subtitle = langName, onClick = { showLang = true })
+                    SettingsRow(
+                        tr("语言", "Language"),
+                        icon = Icons.Rounded.Language,
+                        value = langName,
+                        onClick = { showLang = true }
+                    )
                     SettingsDivider()
                     SwitchRow(
                         title = tr("减少动效", "Reduce motion"),
-                        subtitle = tr(
-                            "停止循环流光与呼吸，形变改为短淡入淡出（保留进度与长按批准）",
-                            "Stops decorative loops and turns transitions into short fades"
-                        ),
+                        subtitle = tr("关闭循环光效与弹性形变", "Disable decorative loops and spring morphs"),
                         icon = Icons.Rounded.MotionPhotosOff,
                         checked = settings.reduceMotion,
                         onCheckedChange = { vm.setReduceMotion(it) }
                     )
                 }
             }
+
             item {
-                val modelSummary = buildList {
-                    if (hasDeepSeekAccount) add(tr("官方账号", "Account"))
-                    if (hasApiKey) add(tr("官方 Key", "Official key"))
-                    if (hasThirdParty) add(tr("第三方 OpenAI", "3rd-party"))
-                }.joinToString(" · ").ifEmpty { tr("未配置", "Not configured") }
+                val modelSummary = when {
+                    hasDeepSeekAccount && hasApiKey -> tr("账号 + Key", "Account + Key")
+                    hasDeepSeekAccount -> tr("官方账号", "Account")
+                    hasApiKey -> tr("官方 Key", "Official key")
+                    hasThirdParty -> tr("第三方接口", "3rd-party")
+                    else -> tr("未配置", "Not set")
+                }
+                val thirdPartyCount = settings.thirdPartyProviders.size
                 SettingsGroup(tr("智能体", "Agent")) {
                     SettingsRow(
                         tr("模型与 API Key", "Model & API key"),
                         icon = Icons.Rounded.Key,
-                        subtitle = modelSummary,
+                        value = if (thirdPartyCount > 0) "$modelSummary · +$thirdPartyCount" else modelSummary,
                         onClick = onOpenModel
                     )
                     SettingsDivider()
                     SettingsRow(
                         tr("执行权限与工作目录", "Permissions & workspace"),
                         icon = Icons.Rounded.Security,
-                        subtitle = tierLabel(settings.permissionMode) + " · " + acpApprovalPolicyLabel(settings.acpApprovalPolicy),
+                        value = tierLabel(settings.permissionMode),
                         onClick = onOpenPermission
                     )
                     SettingsDivider()
                     SettingsRow(
                         tr("插件管理", "Plugins"),
                         icon = Icons.Rounded.Extension,
-                        subtitle = tr("管理 DSH 内置与第三方插件", "Manage bundled & external DSH plugins"),
                         onClick = onOpenPlugins
                     )
                 }
             }
+
             item {
                 SettingsGroup(tr("设备与系统", "Device & system")) {
                     SettingsRow(
                         tr("设备桥与 Root", "Device bridge & Root"),
                         icon = Icons.Rounded.DeveloperBoard,
-                        subtitle = if (settings.bridgeEnabled) tr("已开启", "On") else tr("全部关闭", "All off"),
+                        value = if (settings.bridgeEnabled) tr("已开启", "On") else tr("已关闭", "Off"),
                         onClick = onOpenDeviceBridge
                     )
                     SettingsDivider()
                     SettingsRow(
-                        tr("终端", "Terminal"),
+                        tr("容器终端", "Terminal"),
                         icon = Icons.Rounded.Terminal,
-                        subtitle = tr("直接操作容器里的 Shell", "Use the container shell directly"),
                         onClick = onOpenTerminal
                     )
                     SettingsDivider()
                     SettingsRow(
                         tr("后台运行", "Background"),
                         icon = Icons.Rounded.BatteryChargingFull,
-                        subtitle = tr("保活、通知与电池", "Keep-alive, notifications, battery"),
                         onClick = onOpenBackground
                     )
                 }
             }
+
             item {
-                SettingsGroup(tr("维护", "Maintenance")) {
+                SettingsGroup(tr("环境与关于", "Runtime & about")) {
                     SettingsRow(
                         tr("运行环境", "Runtime environment"),
                         icon = Icons.Rounded.Storage,
-                        subtitle = if (manifest.rootfsReady) tr("已就绪", "Ready") + if (manifest.dshVersion.isNotBlank()) " · DSH ${manifest.dshVersion}" else ""
-                        else tr("未就绪", "Not ready"),
+                        value = if (manifest.rootfsReady) {
+                            manifest.dshVersion.takeIf { it.isNotBlank() }?.let { "DSH $it" } ?: tr("已就绪", "Ready")
+                        } else {
+                            tr("未就绪", "Not ready")
+                        },
                         onClick = onOpenEnvironment
                     )
                     SettingsDivider()
@@ -324,12 +335,9 @@ fun SettingsHomeScreen(
                         icon = Icons.Rounded.BugReport,
                         onClick = onOpenDiagnostics
                     )
-                }
-            }
-            item {
-                SettingsGroup(tr("其他", "Other")) {
+                    SettingsDivider()
                     SettingsRow(
-                        tr("重新运行设置向导", "Run setup again"),
+                        tr("重新运行设置向导", "Run setup wizard"),
                         icon = Icons.Rounded.RocketLaunch,
                         onClick = onReopenSetup
                     )
@@ -337,6 +345,7 @@ fun SettingsHomeScreen(
                     SettingsRow(
                         tr("关于 DSHN", "About DSHN"),
                         icon = Icons.Rounded.Info,
+                        value = versionText,
                         onClick = onOpenAbout
                     )
                 }
@@ -361,9 +370,9 @@ fun SettingsHomeScreen(
         ChoiceDialog(
             title = tr("语言", "Language"),
             options = listOf(
+                AppLocaleMode.SYSTEM to tr("跟随系统", "System"),
                 AppLocaleMode.ZH to "简体中文",
-                AppLocaleMode.EN to "English",
-                AppLocaleMode.SYSTEM to tr("跟随系统", "System")
+                AppLocaleMode.EN to "English"
             ),
             selected = settings.localeMode,
             onSelect = { vm.setLocaleMode(it) },

@@ -153,7 +153,7 @@ fun DshnAttachMenuAnchor(
             enabled = enabled,
             interactionSource = interactionSource,
             modifier = Modifier
-                .size(40.dp)
+                .size(36.dp)
                 .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale)
                 .testTag(buttonTestTag)
         ) {

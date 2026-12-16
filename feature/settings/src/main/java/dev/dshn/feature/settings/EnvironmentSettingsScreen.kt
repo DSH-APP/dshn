@@ -36,7 +36,6 @@ import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.CheckRow
 import dev.dshn.core.ui.ConfirmDialog
-import dev.dshn.core.ui.EnvCheckUi
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.RootfsPrepGuide
@@ -116,26 +115,26 @@ fun EnvironmentSettingsScreen(
                     if (bundled != null) {
                         val b = bundled!!
                         InfoBanner(
-                            title = tr("可一键安装内置运行环境", "Bundled runtime ready to install"),
+                            title = tr("一键安装内置运行环境", "Install bundled runtime"),
                             text = tr(
-                                "安装包已内置 Ubuntu ${b.ubuntuVersion} + Node.js ${b.nodeVersion} + DSH ${b.dshVersion}，点击下方按钮即可离线解压就绪。",
-                                "This APK includes Ubuntu ${b.ubuntuVersion} + Node.js ${b.nodeVersion} + DSH ${b.dshVersion}. Tap below to unpack offline."
+                                "离线解压 Ubuntu ${b.ubuntuVersion} · Node ${b.nodeVersion} · DSH ${b.dshVersion}",
+                                "Unpack offline Ubuntu ${b.ubuntuVersion} · Node ${b.nodeVersion} · DSH ${b.dshVersion}"
                             ),
                             tone = PillTone.INFO,
-                            actionLabel = tr("立即安装", "Install now"),
+                            actionLabel = tr("立即安装", "Install"),
                             onAction = { vm.installBundledEnvironment(reinstall = false) }
                         )
                     } else {
                         InfoBanner(
-                            title = tr("还没有检测到运行环境", "Runtime environment not found"),
-                            text = tr("按下面的步骤用电脑准备一次即可。", "Prepare it once with a computer using the steps below."),
+                            title = tr("尚未检测到运行环境", "Runtime environment not found"),
+                            text = tr("请按下方步骤通过电脑准备一次。", "Prepare it once with a computer below."),
                             tone = PillTone.WARNING
                         )
                     }
                 }
                 if (bundled == null || showManualGuide) {
                     item {
-                        SettingsGroup(tr("手动准备步骤（ADB）", "Manual setup steps (ADB)")) {
+                        SettingsGroup(tr("手动准备步骤（ADB）", "Manual setup (ADB)")) {
                             Column(Modifier.padding(14.dp)) {
                                 RootfsPrepGuide(
                                     targetDshVersion = EnvManager.TARGET_DSH_VERSION,
@@ -147,6 +146,7 @@ fun EnvironmentSettingsScreen(
                     }
                 }
             }
+
             item {
                 val checks = buildEnvironmentChecks(
                     rootfsReady = manifest.rootfsReady,
@@ -157,12 +157,7 @@ fun EnvironmentSettingsScreen(
                     targetDshVersion = EnvManager.TARGET_DSH_VERSION,
                     assetBundleHash = manifest.assetBundleHash
                 )
-                SettingsGroup(tr("组件状态", "Components")) {
-                    checks.forEachIndexed { i, c ->
-                        if (i > 0) SettingsDivider(indent = 52.dp)
-                        CheckRow(c, checking || install.inProgress)
-                    }
-                    SettingsDivider(indent = 16.dp)
+                SettingsGroup(tr("组件状态", "Status")) {
                     val (stateText, tone) = runtimeStateText(runtime.state)
                     val runtimeDotState = when (runtime.state) {
                         RuntimeLifecycleState.HEALTHY, RuntimeLifecycleState.DEGRADED -> AgentDotState.Ready
@@ -170,28 +165,48 @@ fun EnvironmentSettingsScreen(
                         RuntimeLifecycleState.ERROR -> AgentDotState.Error
                         RuntimeLifecycleState.STOPPED -> AgentDotState.Idle
                     }
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("运行状态", "Status"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(tr("运行状态", "Runtime"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         if (runtime.restartCount > 0) {
                             Text(
-                                tr("已重启 ${runtime.restartCount} 次", "${runtime.restartCount} restarts"),
-                                style = MaterialTheme.typography.bodySmall,
+                                tr("重启 ${runtime.restartCount} 次", "${runtime.restartCount} restarts"),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.width(8.dp))
                         }
                         DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = stateText)
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         StatusPill(stateText, tone, showDot = false)
+                    }
+                    checks.forEach { c ->
+                        SettingsDivider(indent = 16.dp)
+                        CheckRow(c, checking || install.inProgress)
                     }
                 }
             }
+
             item {
-                SettingsGroup(tr("操作", "Actions")) {
+                SettingsGroup(tr("环境控制", "Controls")) {
                     if (usable) {
-                        SettingsRow(tr("重启运行环境", "Restart runtime"), icon = Icons.Rounded.RestartAlt, enabled = !install.inProgress, onClick = { vm.restartRuntime() }, showChevron = false)
+                        SettingsRow(
+                            tr("重启运行环境", "Restart runtime"),
+                            icon = Icons.Rounded.RestartAlt,
+                            enabled = !install.inProgress,
+                            onClick = { vm.restartRuntime() },
+                            showChevron = false
+                        )
                         SettingsDivider()
-                        SettingsRow(tr("停止运行环境", "Stop runtime"), icon = Icons.Rounded.Stop, enabled = !install.inProgress, onClick = { vm.stopRuntime() }, showChevron = false)
+                        SettingsRow(
+                            tr("停止运行环境", "Stop runtime"),
+                            icon = Icons.Rounded.Stop,
+                            enabled = !install.inProgress,
+                            onClick = { vm.stopRuntime() },
+                            showChevron = false
+                        )
                     } else {
                         SettingsRow(
                             tr("启动运行环境", "Start runtime"),
@@ -201,36 +216,9 @@ fun EnvironmentSettingsScreen(
                             showChevron = false
                         )
                     }
-                    bundled?.let { b ->
-                        SettingsDivider()
-                        SettingsRow(
-                            if (manifest.rootfsReady) tr("修复 / 重装内置环境", "Repair / reinstall bundled runtime")
-                            else tr("安装内置运行环境", "Install bundled runtime"),
-                            subtitle = tr(
-                                "离线解压 Ubuntu ${b.ubuntuVersion} · Node ${b.nodeVersion} · DSH ${b.dshVersion}（保留对话与 Key）",
-                                "Offline Ubuntu ${b.ubuntuVersion} · Node ${b.nodeVersion} · DSH ${b.dshVersion} (keeps chats & key)"
-                            ),
-                            icon = Icons.Rounded.Storage,
-                            enabled = !install.inProgress && !upgrading,
-                            trailing = { if (install.inProgress) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
-                            onClick = {
-                                if (manifest.rootfsReady) confirmReinstall = true
-                                else vm.installBundledEnvironment(reinstall = false)
-                            },
-                            showChevron = false
-                        )
-                    }
                     SettingsDivider()
                     SettingsRow(
-                        tr("重新检测组件", "Re-check components"),
-                        icon = Icons.Rounded.Refresh,
-                        enabled = !checking && !install.inProgress,
-                        onClick = { vm.refreshEnvironment() },
-                        showChevron = false
-                    )
-                    SettingsDivider()
-                    SettingsRow(
-                        tr("运行自检", "Run self-test"),
+                        tr("运行完整性自检", "Run self-test"),
                         icon = Icons.Rounded.Verified,
                         enabled = !selfTestRunning && !install.inProgress && manifest.rootfsReady,
                         trailing = { if (selfTestRunning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
@@ -239,21 +227,19 @@ fun EnvironmentSettingsScreen(
                     )
                     SettingsDivider()
                     SettingsRow(
-                        if (atTarget) tr("通过 npm 更新/重装 DSH ${EnvManager.TARGET_DSH_VERSION}", "Update/reinstall DSH ${EnvManager.TARGET_DSH_VERSION} via npm")
-                        else tr("更新 DSH 到 ${EnvManager.TARGET_DSH_VERSION}", "Update DSH to ${EnvManager.TARGET_DSH_VERSION}"),
-                        subtitle = tr("更新前会自动创建快照，失败可恢复", "A snapshot is taken first so you can roll back"),
-                        icon = Icons.Rounded.Download,
-                        enabled = manifest.rootfsReady && !upgrading && !install.inProgress,
-                        trailing = { if (upgrading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
-                        onClick = { confirmUpgrade = true },
+                        tr("重新检测组件", "Re-check components"),
+                        icon = Icons.Rounded.Refresh,
+                        enabled = !checking && !install.inProgress,
+                        onClick = { vm.refreshEnvironment() },
                         showChevron = false
                     )
                 }
             }
+
             selfTest?.let { report ->
                 item {
                     SettingsGroup(
-                        if (report.allPassed) tr("自检全部通过", "Self-test passed") else tr("自检发现问题", "Self-test found issues")
+                        if (report.allPassed) tr("自检全部通过", "Self-test passed") else tr("自检结果", "Self-test issues")
                     ) {
                         DshnSelfCheckList(
                             items = report.checks.mapIndexed { idx, c ->
@@ -269,30 +255,31 @@ fun EnvironmentSettingsScreen(
                     }
                 }
             }
+
             upgradeReport?.let { up ->
                 item {
                     InfoBanner(
                         title = tr("DSH 更新结果", "DSH update result"),
                         text = "${up.previousVersion.ifEmpty { "?" }} → ${up.installedVersion} · " +
-                            (if (up.selfTestPassed) tr("自检通过", "self-test passed") else tr("自检未通过", "self-test failed")) +
-                            (up.snapshotId?.let { tr("\n更新前快照：$it", "\nPre-update snapshot: $it") } ?: ""),
+                            (if (up.selfTestPassed) tr("自检通过", "self-test passed") else tr("自检未通过", "self-test failed")),
                         tone = if (up.selfTestPassed) PillTone.SUCCESS else PillTone.WARNING
                     )
                 }
             }
+
             item {
                 SettingsGroup(
-                    tr("快照", "Snapshots"),
-                    footer = tr("快照保存对话记录和 DSH 配置，不包含 API Key。恢复前会校验格式兼容性。", "Snapshots include chats and DSH config, never the API key. Compatibility is checked before restoring.")
+                    tr("维护与快照", "Maintenance & snapshots"),
+                    footer = tr("重装或快照恢复均保留已保存的 API Key。", "Reinstall and snapshot restore always keep your saved API keys.")
                 ) {
                     SettingsRow(
-                        tr("立即创建快照", "Create snapshot now"),
+                        tr("创建环境快照", "Create snapshot"),
                         icon = Icons.Rounded.CameraAlt,
                         enabled = manifest.rootfsReady,
                         onClick = { vm.createEnvSnapshot() },
                         showChevron = false
                     )
-                    for (snap in snapshots.take(8)) {
+                    for (snap in snapshots.take(6)) {
                         SettingsDivider()
                         SettingsRow(
                             title = if (snap.createdAtMs > 0) timeFmt.format(Date(snap.createdAtMs)) else snap.id,
@@ -306,6 +293,32 @@ fun EnvironmentSettingsScreen(
                             }
                         )
                     }
+                    bundled?.let { b ->
+                        SettingsDivider()
+                        SettingsRow(
+                            if (manifest.rootfsReady) tr("修复内置运行环境", "Repair bundled runtime")
+                            else tr("安装内置运行环境", "Install bundled runtime"),
+                            value = "DSH ${b.dshVersion}",
+                            icon = Icons.Rounded.Storage,
+                            enabled = !install.inProgress && !upgrading,
+                            trailing = { if (install.inProgress) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
+                            onClick = {
+                                if (manifest.rootfsReady) confirmReinstall = true
+                                else vm.installBundledEnvironment(reinstall = false)
+                            },
+                            showChevron = false
+                        )
+                    }
+                    SettingsDivider()
+                    SettingsRow(
+                        tr("通过 npm 更新 DSH", "Update DSH via npm"),
+                        value = EnvManager.TARGET_DSH_VERSION,
+                        icon = Icons.Rounded.Download,
+                        enabled = manifest.rootfsReady && !upgrading && !install.inProgress,
+                        trailing = { if (upgrading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
+                        onClick = { confirmUpgrade = true },
+                        showChevron = false
+                    )
                 }
             }
         }
@@ -313,22 +326,22 @@ fun EnvironmentSettingsScreen(
 
     if (confirmReinstall) {
         ConfirmDialog(
-            title = tr("重新安装内置运行环境？", "Reinstall bundled runtime?"),
+            title = tr("修复内置运行环境？", "Repair bundled runtime?"),
             text = tr(
-                "将停止运行环境并用安装包内置的 Ubuntu + Node.js + DSH 镜像重新解压覆盖（你在 ~/.dsh 中的对话记录、配置与 API Key 会自动保留）。",
-                "The runtime will stop and re-unpack the bundled Ubuntu + Node.js + DSH image. Your chats, config and API key in ~/.dsh are preserved."
+                "将重新离线解压内置 Ubuntu + Node.js + DSH 镜像，对话记录与 API Key 自动保留。",
+                "Re-unpacks the bundled Ubuntu + Node.js + DSH image offline. Chats and API keys are preserved."
             ),
-            confirmLabel = tr("开始重装", "Reinstall"),
+            confirmLabel = tr("开始修复", "Repair"),
             onConfirm = { vm.installBundledEnvironment(reinstall = true) },
             onDismiss = { confirmReinstall = false }
         )
     }
     if (confirmUpgrade) {
         ConfirmDialog(
-            title = tr("更新 DSH？", "Update DSH?"),
+            title = tr("通过 npm 更新 DSH？", "Update DSH via npm?"),
             text = tr(
-                "将停止运行环境，先创建快照，再通过 npm 安装 DSH ${EnvManager.TARGET_DSH_VERSION}，完成后自动自检并重启。需要联网，可能耗时几分钟。",
-                "The runtime will stop, a snapshot will be taken, then DSH ${EnvManager.TARGET_DSH_VERSION} is installed via npm and self-tested. Needs network; may take a few minutes."
+                "将自动创建快照并联网安装 DSH ${EnvManager.TARGET_DSH_VERSION}，完成后自检并重启。",
+                "Creates a snapshot and installs DSH ${EnvManager.TARGET_DSH_VERSION} via npm, then self-tests and restarts."
             ),
             confirmLabel = tr("开始更新", "Update"),
             onConfirm = { vm.upgradeDshToVersion() },
@@ -337,8 +350,8 @@ fun EnvironmentSettingsScreen(
     }
     confirmRestore?.let { id ->
         ConfirmDialog(
-            title = tr("恢复这个快照？", "Restore this snapshot?"),
-            text = tr("当前的对话记录和 DSH 配置会被快照内容替换（API Key 不受影响），运行环境会自动重启。", "Current chats and DSH config will be replaced by the snapshot (API key unaffected). The runtime restarts automatically."),
+            title = tr("恢复该快照？", "Restore snapshot?"),
+            text = tr("当前对话记录与 DSH 配置将被快照覆盖（API Key 不受影响）。", "Current chats and DSH config will be replaced by this snapshot (API keys unaffected)."),
             confirmLabel = tr("恢复", "Restore"),
             destructive = true,
             onConfirm = { vm.restoreEnvSnapshot(id) },

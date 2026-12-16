@@ -1,18 +1,20 @@
 package dev.dshn.core.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Visibility
@@ -20,7 +22,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,9 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -80,16 +85,20 @@ fun DshnSecretField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "API Key",
+    label: String? = "API Key",
     placeholder: String = "sk-…",
+    containerColor: Color? = null,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
     errorShakeTrigger: Any? = null
 ) {
+    val semantic = LocalDshnColors.current
+    val cs = MaterialTheme.colorScheme
     val timing = currentMotionTiming()
     var revealed by remember { mutableStateOf(false) }
     var flipNonce by remember { mutableIntStateOf(0) }
     var flipping by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
 
     LaunchedEffect(flipNonce) {
         if (flipNonce == 0) return@LaunchedEffect
@@ -103,57 +112,110 @@ fun DshnSecretField(
         flipping = false
     }
 
-    val textColor = MaterialTheme.colorScheme.onSurface
+    val textColor = cs.onSurface
     val hiddenDuringFlip = flipping && !timing.reduce && value.isNotEmpty()
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isError -> cs.error
+            focused -> cs.primary
+            else -> semantic.cardBorder
+        },
+        animationSpec = timing.tween(DshnMotion.Short),
+        label = "secretFieldBorder"
+    )
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .shakeOnce(trigger = errorShakeTrigger)
+            .shakeOnce(trigger = errorShakeTrigger),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = {
-                flipping = false
-                onValueChange(it)
-            },
-            label = { Text(label) },
-            placeholder = { Text(placeholder) },
-            singleLine = true,
-            isError = isError,
-            visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                fontFamily = FontFamily.Monospace,
-                color = if (hiddenDuringFlip) textColor.copy(alpha = 0f) else textColor
-            ),
-            trailingIcon = {
-                SecretEyeToggleButton(
-                    revealed = revealed,
-                    onToggle = {
-                        revealed = !revealed
-                        flipNonce++
-                    }
-                )
-            },
-            supportingText = supportingText,
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (isError) cs.error else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Surface(
             shape = DshnShape.S,
+            color = containerColor ?: semantic.subtleBg,
+            border = BorderStroke(if (focused || isError) 1.25.dp else 1.dp, borderColor),
             modifier = Modifier.fillMaxWidth()
-        )
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .padding(start = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = {
+                            flipping = false
+                            onValueChange(it)
+                        },
+                        singleLine = true,
+                        visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = FontFamily.Monospace,
+                            color = if (hiddenDuringFlip) textColor.copy(alpha = 0f) else textColor
+                        ),
+                        cursorBrush = SolidColor(if (isError) cs.error else cs.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 10.dp)
+                            .onFocusChanged { focused = it.isFocused },
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                                    Text(
+                                        text = placeholder,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        color = cs.outline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+                    SecretEyeToggleButton(
+                        revealed = revealed,
+                        onToggle = {
+                            revealed = !revealed
+                            flipNonce++
+                        }
+                    )
+                }
 
-        if (hiddenDuringFlip) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = DshnSpace.X4, end = 52.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SecretFlipGlyphStrip(
-                    value = value,
-                    revealed = revealed,
-                    flipNonce = flipNonce,
-                    startFromOpposite = true
-                )
+                if (hiddenDuringFlip) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp, end = 52.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SecretFlipGlyphStrip(
+                            value = value,
+                            revealed = revealed,
+                            flipNonce = flipNonce,
+                            startFromOpposite = true
+                        )
+                    }
+                }
+            }
+        }
+        if (supportingText != null) {
+            Box(Modifier.padding(horizontal = 2.dp)) {
+                supportingText()
             }
         }
     }

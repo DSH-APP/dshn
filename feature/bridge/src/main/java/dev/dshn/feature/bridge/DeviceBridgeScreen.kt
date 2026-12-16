@@ -5,6 +5,11 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,17 +25,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Cable
@@ -47,7 +45,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,16 +53,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.bridge.AdbPairingStage
 import dev.dshn.app.bridge.RootAuthStatus
@@ -73,6 +73,7 @@ import dev.dshn.app.bridge.WirelessAdbClient
 import dev.dshn.app.data.VirtualDisplayResolutionPreset
 import dev.dshn.app.security.RootPolicyMode
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
@@ -83,16 +84,17 @@ import dev.dshn.core.ui.StatusPill
 import dev.dshn.core.ui.SwitchRow
 import dev.dshn.core.ui.components.DshnFilterChip
 import dev.dshn.core.ui.components.DshnPairingCodeField
+import dev.dshn.core.ui.components.DshnTextField
 import dev.dshn.core.ui.components.PairingCodeState
 import dev.dshn.core.ui.hasNotificationPermission
 import dev.dshn.core.ui.openAccessibilitySettings
 import dev.dshn.core.ui.openAppDetails
 import dev.dshn.core.ui.openDeveloperOptions
 import dev.dshn.core.ui.tr
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import dev.dshn.core.ui.DshnShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,7 +133,8 @@ fun DeviceBridgeScreen(
     var endpointDraft by remember(settings.lastAdbEndpoint) { mutableStateOf(settings.lastAdbEndpoint ?: "127.0.0.1:5555") }
     var pairingEndpointDraft by remember { mutableStateOf("") }
     var pairingCodeDraft by remember { mutableStateOf("") }
-    var showManualPairing by remember { mutableStateOf(false) }
+    var showManualPairing by rememberSaveable { mutableStateOf(false) }
+    var showRootAdvanced by rememberSaveable { mutableStateOf(false) }
     var suDraft by remember(settings.customSuBinaryPath) { mutableStateOf(settings.customSuBinaryPath.orEmpty()) }
     var vdPkgDraft by remember { mutableStateOf("com.android.settings") }
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
@@ -165,6 +168,7 @@ fun DeviceBridgeScreen(
 
     SecondaryScaffold(
         title = tr("设备桥与 Root", "Device bridge & Root"),
+        subtitle = tr("按需开启能力 · 敏感调用需确认并审计", "Off by default · risky calls require approval & audit"),
         onBack = onBack,
         actions = {
             TextButton(
@@ -178,33 +182,17 @@ fun DeviceBridgeScreen(
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            item {
-                InfoBanner(
-                    text = tr(
-                        "设备桥让 DSH 能读取屏幕、点按操作、执行 ADB 或 Root 命令。所有能力默认关闭；确认弹窗支持记住同类操作免重复打扰，并全程记录审计日志。",
-                        "The device bridge lets DSH read the screen, tap, and run ADB or Root commands. Everything is off by default; prompts can remember approved categories for this session and all calls are audited."
-                    ),
-                    icon = Icons.Rounded.Shield,
-                    tone = PillTone.INFO
-                )
-            }
             if (bridgeSessionApprovals.hasAnyGrant) {
-                item {
+                item(key = "session_grants") {
                     val summaryText = if (bridgeSessionApprovals.trustAllNonMandatory) {
-                        tr(
-                            "本次运行已记住：全部常规设备操作免弹窗确认（高危强制 Root 仍需确认）。",
-                            "Remembered for this session: all standard device actions auto-approved (mandatory Root still prompts)."
-                        )
+                        tr("本次运行已记住常规设备操作免确认（高危 Root 仍需确认）", "Standard device actions remembered for this session")
                     } else {
                         val groups = bridgeSessionApprovals.trustedGroups
                             .map { bridgeCapabilityGroupLabel(it) }
                             .joinToString("、")
-                        tr(
-                            "本次运行已记住免确认：$groups",
-                            "Remembered auto-allow groups: $groups"
-                        )
+                        tr("本次免确认：$groups", "Remembered: $groups")
                     }
                     InfoBanner(
                         text = summaryText,
@@ -214,83 +202,92 @@ fun DeviceBridgeScreen(
                     )
                 }
             }
-            item {
-                SettingsGroup(tr("能力开关", "Capabilities")) {
+
+            // 1. Capabilities Card (Sub-switches expand cleanly when master is enabled)
+            item(key = "capabilities") {
+                SettingsGroup(
+                    tr("能力开关", "Capabilities"),
+                    footer = if (!master) {
+                        tr("开启总开关后，可分别配置屏幕无障碍、无线 ADB、虚拟屏或 Root 权限。", "Turn on the master switch to configure Accessibility, Wireless ADB, Virtual Display, or Root.")
+                    } else null
+                ) {
                     SwitchRow(
                         title = tr("启用设备桥", "Enable device bridge"),
-                        subtitle = tr("总开关，关闭时会同时关闭下方全部子能力", "Master switch; turning it off resets all capabilities below"),
+                        subtitle = tr("关闭时自动停用全部子能力", "Master switch; turning off disables all sub-capabilities"),
                         icon = Icons.Rounded.PowerSettingsNew,
                         checked = master,
                         onCheckedChange = { v -> vm.setBridgeEnabled(v) }
                     )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("读取屏幕与传感器", "Read screen & sensors"),
-                        subtitle = tr("界面结构、截图、设备信息", "UI tree, screenshots, device info"),
-                        icon = Icons.Rounded.ScreenSearchDesktop,
-                        checked = settings.allowAccessibilityRead,
-                        enabled = master,
-                        onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityRead = v) } }
-                    )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("操控屏幕", "Control the screen"),
-                        subtitle = tr("点按、滑动、输入文字、返回/主页", "Tap, swipe, type, back/home"),
-                        icon = Icons.Rounded.TouchApp,
-                        checked = settings.allowAccessibilityControl,
-                        enabled = master,
-                        onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityControl = v) } }
-                    )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("ADB 命令", "ADB commands"),
-                        subtitle = tr("仅限白名单内的结构化命令", "Allow-listed, structured commands only"),
-                        icon = Icons.Rounded.Cable,
-                        checked = settings.allowAdbBridge,
-                        enabled = master,
-                        onCheckedChange = { v -> vm.updateSettings { it.copy(allowAdbBridge = v) } }
-                    )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("Root 命令", "Root commands"),
-                        subtitle = if (rootAuthorized) tr("通过已授权的 su 执行", "Runs through authorized su") else tr("需要先在下方授权 Root", "Authorize Root below first"),
-                        icon = Icons.Rounded.AdminPanelSettings,
-                        iconTint = MaterialTheme.colorScheme.error,
-                        checked = settings.allowRootBridge,
-                        enabled = master,
-                        onCheckedChange = { v -> vm.updateSettings { it.copy(allowRootBridge = v) } }
-                    )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("后台虚拟屏（Android 14+）", "Background virtual display (Android 14+)"),
-                        subtitle = if (vdSupported) {
-                            tr("经 Root 或无线 ADB 独立建屏，不打扰主屏（含 Rust 帧编码）", "Off-screen virtual display via Root or Wireless ADB (Rust JPEG)")
-                        } else {
-                            tr("当前系统低于 Android 14，暂不支持", "Requires Android 14+ (API 34+)")
-                        },
-                        icon = Icons.Rounded.ScreenSearchDesktop,
-                        checked = settings.allowVirtualDisplay,
-                        enabled = master && vdSupported,
-                        onCheckedChange = { v ->
-                            vm.updateSettings { it.copy(allowVirtualDisplay = v) }
-                            if (!v && vdState.active) vm.closeVirtualDisplay()
+                    AnimatedVisibility(
+                        visible = master,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            SettingsDivider()
+                            SwitchRow(
+                                title = tr("读取屏幕与传感器", "Read screen & sensors"),
+                                subtitle = tr("界面节点、截图与设备状态", "UI tree, screenshots, device state"),
+                                icon = Icons.Rounded.ScreenSearchDesktop,
+                                checked = settings.allowAccessibilityRead,
+                                onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityRead = v) } }
+                            )
+                            SettingsDivider()
+                            SwitchRow(
+                                title = tr("操控屏幕", "Control screen"),
+                                subtitle = tr("点按、滑动、输入与系统导航", "Tap, swipe, type, back/home"),
+                                icon = Icons.Rounded.TouchApp,
+                                checked = settings.allowAccessibilityControl,
+                                onCheckedChange = { v -> vm.updateSettings { it.copy(allowAccessibilityControl = v) } }
+                            )
+                            SettingsDivider()
+                            SwitchRow(
+                                title = tr("无线 ADB 命令", "Wireless ADB"),
+                                subtitle = tr("仅限结构化白名单命令", "Allow-listed structured commands"),
+                                icon = Icons.Rounded.Cable,
+                                checked = settings.allowAdbBridge,
+                                onCheckedChange = { v -> vm.updateSettings { it.copy(allowAdbBridge = v) } }
+                            )
+                            SettingsDivider()
+                            SwitchRow(
+                                title = tr("Root 命令", "Root commands"),
+                                subtitle = if (rootAuthorized) tr("已获 su 授权", "su authorized") else tr("开启后在下方申请授权", "Authorize su below"),
+                                icon = Icons.Rounded.AdminPanelSettings,
+                                iconTint = MaterialTheme.colorScheme.error,
+                                checked = settings.allowRootBridge,
+                                onCheckedChange = { v -> vm.updateSettings { it.copy(allowRootBridge = v) } }
+                            )
+                            if (vdSupported) {
+                                SettingsDivider()
+                                SwitchRow(
+                                    title = tr("后台虚拟屏", "Background virtual display"),
+                                    subtitle = tr("独立离屏运行（需 ADB 或 Root）", "Off-screen app control via ADB or Root"),
+                                    icon = Icons.Rounded.ScreenSearchDesktop,
+                                    checked = settings.allowVirtualDisplay,
+                                    onCheckedChange = { v ->
+                                        vm.updateSettings { it.copy(allowVirtualDisplay = v) }
+                                        if (!v && vdState.active) vm.closeVirtualDisplay()
+                                    }
+                                )
+                            }
+                            SettingsDivider()
+                            SwitchRow(
+                                title = tr("高危操作逐次确认", "Confirm risky actions"),
+                                subtitle = tr("建议始终保持开启", "Recommended"),
+                                icon = Icons.Rounded.Shield,
+                                checked = settings.requirePerCallConfirmation,
+                                onCheckedChange = { v ->
+                                    if (!v) confirmDisableConfirm = true
+                                    else vm.updateSettings { it.copy(requirePerCallConfirmation = true) }
+                                }
+                            )
                         }
-                    )
-                    SettingsDivider()
-                    SwitchRow(
-                        title = tr("高危操作逐次确认", "Confirm risky actions"),
-                        subtitle = tr("强烈建议保持开启", "Strongly recommended"),
-                        icon = Icons.Rounded.Shield,
-                        checked = settings.requirePerCallConfirmation,
-                        onCheckedChange = { v ->
-                            if (!v) confirmDisableConfirm = true
-                            else vm.updateSettings { it.copy(requirePerCallConfirmation = true) }
-                        }
-                    )
+                    }
                 }
                 if (anyOn) {
                     OutlinedButton(
                         onClick = { vm.lockAllDeviceBridgeSwitches() },
+                        shape = DshnShape.M,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -299,8 +296,271 @@ fun DeviceBridgeScreen(
                     ) { Text(tr("一键全部关闭并撤销 Root", "Turn everything off & revoke Root")) }
                 }
             }
-            if (vdSupported) {
-                item {
+
+            // 2. Accessibility (only shown when Read or Control is enabled, or service is connected)
+            if (master && (settings.allowAccessibilityRead || settings.allowAccessibilityControl || accConnected)) {
+                item(key = "accessibility") {
+                    SettingsGroup(
+                        tr("无障碍服务", "Accessibility"),
+                        footer = if (!accConnected) {
+                            tr("Android 13+ 侧载安装需先在「应用信息 › 右上角菜单」允许受限设置。", "On Android 13+, allow restricted settings in App info first.")
+                        } else null
+                    ) {
+                        SettingsRow(
+                            title = "DSHN Device Bridge",
+                            subtitle = if (accConnected) tr("无障碍服务已连接", "Service active") else tr("尚未开启系统无障碍服务", "Enable in system Accessibility"),
+                            icon = Icons.Rounded.TouchApp,
+                            showChevron = false,
+                            trailing = {
+                                StatusPill(
+                                    if (accConnected) tr("已连接", "Connected") else tr("未连接", "Off"),
+                                    if (accConnected) PillTone.SUCCESS else PillTone.WARNING,
+                                    showDot = true
+                                )
+                            }
+                        )
+                        Row(
+                            Modifier.padding(start = 52.dp, end = 14.dp, bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { openAccessibilitySettings(ctx) },
+                                shape = DshnShape.S,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) { Text(tr("无障碍设置", "Accessibility"), style = MaterialTheme.typography.labelMedium) }
+                            if (!accConnected) {
+                                OutlinedButton(
+                                    onClick = { openAppDetails(ctx) },
+                                    shape = DshnShape.S,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) { Text(tr("应用信息", "App info"), style = MaterialTheme.typography.labelMedium) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Wireless ADB (only shown when ADB or Virtual Display is enabled)
+            if (master && (settings.allowAdbBridge || settings.allowVirtualDisplay)) {
+                item(key = "wireless_adb") {
+                    val pairingEndpoints = endpoints.filter { it.serviceType == WirelessAdbClient.SERVICE_PAIRING }
+                    val connectEndpoints = endpoints.filter { it.serviceType != WirelessAdbClient.SERVICE_PAIRING }
+                    val pairingBusy = pairing.stage == AdbPairingStage.PAIRING || pairing.stage == AdbPairingStage.CONNECTING
+                    val pairingTone = when (pairing.stage) {
+                        AdbPairingStage.PAIRED_AND_CONNECTED -> PillTone.SUCCESS
+                        AdbPairingStage.PAIRED_ONLY,
+                        AdbPairingStage.SEARCHING,
+                        AdbPairingStage.PAIRING_SERVICE_FOUND,
+                        AdbPairingStage.PAIRING,
+                        AdbPairingStage.CONNECTING -> PillTone.INFO
+                        AdbPairingStage.ERROR -> PillTone.ERROR
+                        AdbPairingStage.IDLE -> if (probe.authorized) PillTone.SUCCESS else PillTone.NEUTRAL
+                    }
+                    val pairingBadge = when (pairing.stage) {
+                        AdbPairingStage.SEARCHING -> tr("监听中", "Listening")
+                        AdbPairingStage.PAIRING_SERVICE_FOUND -> tr("已发现端口", "Port found")
+                        AdbPairingStage.PAIRING -> tr("配对中…", "Pairing…")
+                        AdbPairingStage.CONNECTING -> tr("连接中…", "Connecting…")
+                        AdbPairingStage.PAIRED_AND_CONNECTED -> tr("已连接", "Connected")
+                        AdbPairingStage.PAIRED_ONLY -> tr("已配对", "Paired")
+                        AdbPairingStage.ERROR -> tr("失败", "Failed")
+                        AdbPairingStage.IDLE -> if (probe.authorized) tr("已连接", "Connected") else tr("未连接", "Disconnected")
+                    }
+
+                    SettingsGroup(
+                        tr("无线 ADB", "Wireless ADB"),
+                        footer = tr("开启通知监听后，到开发者选项点「使用配对码配对」，在通知栏输入 6 位码即可。", "Start listener, open Wireless debugging › Pair with code, and enter the 6-digit code in notification.")
+                    ) {
+                        SettingsRow(
+                            title = if (probe.authorized || pairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED) {
+                                tr("无线调试已就绪", "Wireless ADB ready")
+                            } else {
+                                tr("本机无线调试", "On-device wireless ADB")
+                            },
+                            subtitle = pairing.message.takeIf { it.isNotBlank() }
+                                ?: probe.summary.takeIf { it.isNotBlank() }
+                                ?: settings.lastAdbEndpoint?.let { tr("上次：$it", "Last: $it") },
+                            icon = Icons.Rounded.Cable,
+                            iconTint = if (probe.isError || pairing.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            showChevron = false,
+                            trailing = {
+                                if (probe.probing || pairingBusy) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    StatusPill(pairingBadge, pairingTone, showDot = true)
+                                }
+                            }
+                        )
+
+                        Column(
+                            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (pairing.serviceRunning) {
+                                    OutlinedButton(
+                                        onClick = { vm.stopAdbPairingNotificationListener(ctx) },
+                                        shape = DshnShape.S,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                        modifier = Modifier.testTag("bridge_adb_stop_pairing_listener")
+                                    ) { Text(tr("停止监听", "Stop"), style = MaterialTheme.typography.labelMedium) }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(ctx)) {
+                                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                vm.startAdbPairingNotificationListener(ctx)
+                                            }
+                                        },
+                                        shape = DshnShape.S,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                        modifier = Modifier.testTag("bridge_adb_start_pairing_listener")
+                                    ) { Text(tr("配对通知监听", "Start listener"), style = MaterialTheme.typography.labelMedium) }
+                                }
+                                FilledTonalButton(
+                                    onClick = { openDeveloperOptions(ctx) },
+                                    shape = DshnShape.S,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.testTag("bridge_open_dev_options")
+                                ) { Text(tr("开发者选项", "Dev options"), style = MaterialTheme.typography.labelMedium) }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(
+                                    onClick = { showManualPairing = !showManualPairing },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        if (showManualPairing) tr("收起手动", "Hide") else tr("手动配对", "Manual"),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showManualPairing || pairingEndpoints.isNotEmpty(),
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SettingsDivider(indent = 0.dp)
+                                    if (pairingEndpoints.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            for (ep in pairingEndpoints) {
+                                                DshnFilterChip(
+                                                    selected = pairingEndpointDraft == "${ep.host}:${ep.port}",
+                                                    onClick = { pairingEndpointDraft = "${ep.host}:${ep.port}" },
+                                                    label = "${ep.host}:${ep.port}"
+                                                )
+                                            }
+                                        }
+                                    }
+                                    DshnTextField(
+                                        value = pairingEndpointDraft,
+                                        onValueChange = { pairingEndpointDraft = it },
+                                        label = tr("配对地址 (IP:端口)", "Pairing host:port"),
+                                        placeholder = "127.0.0.1:37xxx",
+                                        monospace = true,
+                                        inputTestTag = "bridge_adb_pair_endpoint_input"
+                                    )
+                                    val otpState = when (pairing.stage) {
+                                        AdbPairingStage.PAIRED_AND_CONNECTED,
+                                        AdbPairingStage.PAIRED_ONLY -> PairingCodeState.Success
+                                        AdbPairingStage.ERROR -> PairingCodeState.Error
+                                        else -> PairingCodeState.Normal
+                                    }
+                                    DshnPairingCodeField(
+                                        value = pairingCodeDraft,
+                                        onValueChange = { pairingCodeDraft = it },
+                                        state = otpState,
+                                        enabled = !pairingBusy,
+                                        modifier = Modifier.testTag("bridge_adb_pair_code_input")
+                                    )
+                                    Button(
+                                        enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
+                                        shape = DshnShape.S,
+                                        onClick = {
+                                            val (h, p) = parseHostPort(pairingEndpointDraft)
+                                            vm.pairWirelessAdb(h, p, pairingCodeDraft)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("bridge_adb_pair_submit_button")
+                                    ) {
+                                        Text(if (pairingBusy) tr("配对中…", "Pairing…") else tr("配对并连接", "Pair & connect"))
+                                    }
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DshnTextField(
+                                    value = endpointDraft,
+                                    onValueChange = { endpointDraft = it },
+                                    placeholder = "127.0.0.1:5555",
+                                    monospace = true,
+                                    inputTestTag = "bridge_adb_endpoint_input",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    enabled = endpointDraft.contains(':') && !probe.probing,
+                                    shape = DshnShape.S,
+                                    modifier = Modifier.testTag("bridge_adb_connect_button"),
+                                    onClick = {
+                                        val (host, port) = parseHostPort(endpointDraft)
+                                        vm.testAdbConnection(host, port, settings.adbTransportMode)
+                                    }
+                                ) { Text(tr("连接", "Connect")) }
+                                TextButton(
+                                    onClick = { vm.toggleAdbDiscovery() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    if (scanning) {
+                                        CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(if (scanning) tr("停止", "Stop") else tr("扫描", "Scan"), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+
+                            for (ep in connectEndpoints) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(DshnShape.S)
+                                        .clickable {
+                                            endpointDraft = "${ep.host}:${ep.port}"
+                                            vm.testAdbConnection(ep.host, ep.port, settings.adbTransportMode)
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Wifi, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "${ep.host}:${ep.port}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(tr("连接", "Connect"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Virtual Display (only shown when enabled on Android 14+)
+            if (master && vdSupported && settings.allowVirtualDisplay) {
+                item(key = "virtual_display") {
                     val vdTone = when {
                         vdState.active -> PillTone.SUCCESS
                         vdState.starting -> PillTone.INFO
@@ -308,31 +568,17 @@ fun DeviceBridgeScreen(
                         else -> PillTone.NEUTRAL
                     }
                     val vdLabel = when {
-                        vdState.active -> "Display #${vdState.displayId} · ${vdState.driver}"
+                        vdState.active -> "#${vdState.displayId}"
                         vdState.starting -> tr("启动中…", "Starting…")
                         else -> tr("未启动", "Stopped")
                     }
-                    SettingsGroup(
-                        tr("后台虚拟屏（Android 14+）", "Background virtual display (Android 14+)"),
-                        footer = tr(
-                            "直接通过 DisplayManager 创建受信任独立虚拟屏，绕过厂商禁用 overlay_display_devices 的限制；需要开启并连接无线 ADB 或授权 Root。",
-                            "Creates an independent trusted VirtualDisplay via DisplayManager (bypasses OEM overlay_display_devices blocks). Requires Wireless ADB or authorized Root."
-                        )
-                    ) {
+                    SettingsGroup(tr("后台虚拟屏", "Background virtual display")) {
                         SettingsRow(
-                            title = if (vdState.active) {
-                                tr("虚拟屏运行中", "Virtual display active")
-                            } else {
-                                tr("独立后台屏幕", "Off-screen virtual display")
-                            },
+                            title = if (vdState.active) tr("虚拟屏运行中", "Virtual display active") else tr("独立离屏显示", "Off-screen display"),
                             subtitle = when {
-                                vdState.active -> buildString {
-                                    append("${vdState.width}×${vdState.height} @${vdState.dpi}dpi")
-                                    append(if (vdState.rustEncoder) " · Rust JPEG" else " · Android JPEG")
-                                    if (vdState.topComponent.isNotBlank()) append("\n${vdState.topComponent}")
-                                }
+                                vdState.active -> "${vdState.width}×${vdState.height} @${vdState.dpi}dpi"
                                 !vdState.lastError.isNullOrBlank() -> vdState.lastError
-                                else -> tr("启动后 Agent 可在后台独立打开和操作应用", "Lets the agent launch and control apps off-screen")
+                                else -> tr("不打扰主屏独立启动与操作应用", "Launch and interact with apps off-screen")
                             },
                             icon = Icons.Rounded.ScreenSearchDesktop,
                             showChevron = false,
@@ -342,12 +588,8 @@ fun DeviceBridgeScreen(
                             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                tr("分辨率预设", "Resolution preset"),
-                                style = MaterialTheme.typography.labelLarge
-                            )
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 VirtualDisplayResolutionPreset.entries.forEach { preset ->
@@ -360,32 +602,27 @@ fun DeviceBridgeScreen(
                                     )
                                 }
                             }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (!vdState.active) {
                                     Button(
                                         enabled = !vdState.starting && (settings.allowRootBridge || settings.allowAdbBridge),
+                                        shape = DshnShape.S,
                                         onClick = { vm.openVirtualDisplay() }
-                                    ) {
-                                        if (vdState.starting) {
-                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        Text(tr("启动虚拟屏", "Start virtual display"))
-                                    }
+                                    ) { Text(tr("启动虚拟屏", "Start")) }
                                 } else {
                                     OutlinedButton(
                                         onClick = { vm.closeVirtualDisplay() },
+                                        shape = DshnShape.S,
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                    ) { Text(tr("关闭虚拟屏", "Stop")) }
-                                    FilledTonalButton(onClick = { vm.sendVirtualDisplayKey("back") }) {
-                                        Text(tr("返回", "Back"))
-                                    }
-                                    FilledTonalButton(onClick = { vm.refreshVirtualDisplayFrame(skipUnchanged = false) }) {
-                                        Text(tr("刷新", "Refresh"))
-                                    }
+                                    ) { Text(tr("关闭", "Stop")) }
+                                    FilledTonalButton(
+                                        onClick = { vm.sendVirtualDisplayKey("back") },
+                                        shape = DshnShape.S
+                                    ) { Text(tr("返回", "Back")) }
+                                    FilledTonalButton(
+                                        onClick = { vm.refreshVirtualDisplayFrame(skipUnchanged = false) },
+                                        shape = DshnShape.S
+                                    ) { Text(tr("刷新", "Refresh")) }
                                 }
                             }
                             if (vdState.active) {
@@ -393,17 +630,16 @@ fun DeviceBridgeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OutlinedTextField(
+                                    DshnTextField(
                                         value = vdPkgDraft,
                                         onValueChange = { vdPkgDraft = it },
-                                        singleLine = true,
-                                        label = { Text(tr("应用包名", "Package name")) },
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        shape = DshnShape.M,
+                                        placeholder = "com.android.settings",
+                                        monospace = true,
                                         modifier = Modifier.weight(1f)
                                     )
                                     FilledTonalButton(
                                         enabled = vdPkgDraft.contains('.'),
+                                        shape = DshnShape.S,
                                         onClick = { vm.launchAppOnVirtualDisplay(vdPkgDraft.trim()) }
                                     ) { Text(tr("打开", "Launch")) }
                                 }
@@ -432,13 +668,13 @@ fun DeviceBridgeScreen(
                                     if (previewBmp != null) {
                                         Image(
                                             bitmap = previewBmp,
-                                            contentDescription = tr("后台虚拟屏实时预览（点击可操控）", "Live virtual display preview (tap to interact)"),
+                                            contentDescription = tr("后台虚拟屏预览", "Virtual display preview"),
                                             contentScale = ContentScale.Fit,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
                                         Text(
-                                            tr("等待虚拟屏渲染首帧，点击上方「打开」启动一个应用试试", "Waiting for first frame; launch an app above to render"),
+                                            tr("等待首帧，可在上方打开应用", "Waiting for first frame"),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(16.dp)
@@ -450,389 +686,172 @@ fun DeviceBridgeScreen(
                     }
                 }
             }
-            item {
-                SettingsGroup(
-                    tr("无障碍服务", "Accessibility service"),
-                    footer = tr(
-                        "安卓 13 起，非应用商店安装的应用需要先在「应用信息 › 右上角菜单」中允许受限设置，然后再到无障碍里开启「DSHN Device Bridge」。",
-                        "On Android 13+, sideloaded apps must first allow restricted settings (App info › top-right menu), then enable \"DSHN Device Bridge\" in Accessibility."
-                    )
-                ) {
-                    SettingsRow(
-                        title = tr("DSHN Device Bridge", "DSHN Device Bridge"),
-                        subtitle = if (accConnected) tr("服务已连接", "Service connected") else tr("服务未开启", "Service not enabled"),
-                        icon = Icons.Rounded.TouchApp,
-                        showChevron = false,
-                        trailing = {
-                            StatusPill(
-                                if (accConnected) tr("已连接", "Connected") else tr("未连接", "Off"),
-                                if (accConnected) PillTone.SUCCESS else PillTone.NEUTRAL,
-                                showDot = true
-                            )
+
+            // 5. Root Authorization (only shown when Root or Virtual Display is enabled, or already authorized)
+            if ((master && (settings.allowRootBridge || settings.allowVirtualDisplay)) || rootAuthorized) {
+                item(key = "root_auth") {
+                    val (rootText, rootTone) = when (rootAuth.status) {
+                        RootAuthStatus.AUTHORIZED -> tr("已授权", "Authorized") to PillTone.SUCCESS
+                        RootAuthStatus.NO_SU_BINARY -> tr("未检测到 su", "No su") to PillTone.NEUTRAL
+                        RootAuthStatus.DENIED -> tr("被拒绝", "Denied") to PillTone.ERROR
+                        RootAuthStatus.REVOKED -> tr("已撤销", "Revoked") to PillTone.WARNING
+                        RootAuthStatus.ERROR -> tr("出错", "Error") to PillTone.ERROR
+                        RootAuthStatus.NOT_AUTHORIZED -> tr("未授权", "Not authorized") to PillTone.WARNING
+                        RootAuthStatus.UNKNOWN -> tr("未检测", "Unknown") to PillTone.NEUTRAL
+                    }
+                    SettingsGroup(tr("Root 授权", "Root authorization")) {
+                        SettingsRow(
+                            title = tr("超级用户 (su)", "Superuser (su)"),
+                            subtitle = buildString {
+                                append(rootAuth.suBinaryPath ?: tr("未检测到 Magisk / KernelSU / APatch", "No su binary detected"))
+                                if (rootAuth.suManagerHint.isNotBlank()) append(" · ").append(rootAuth.suManagerHint)
+                            },
+                            icon = Icons.Rounded.AdminPanelSettings,
+                            iconTint = MaterialTheme.colorScheme.error,
+                            showChevron = false,
+                            trailing = { StatusPill(rootText, rootTone, showDot = true) }
+                        )
+                        Column(
+                            Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (rootAuthorized) {
+                                    OutlinedButton(
+                                        onClick = { vm.revokeRootAuthorization() },
+                                        shape = DshnShape.S,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("bridge_root_revoke_button"),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                    ) { Text(tr("撤销授权", "Revoke"), style = MaterialTheme.typography.labelMedium) }
+                                } else {
+                                    Button(
+                                        onClick = { vm.requestRootAuthorization() },
+                                        enabled = !rootAuthorizing,
+                                        shape = DshnShape.S,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.testTag("bridge_root_request_button")
+                                    ) {
+                                        if (rootAuthorizing) {
+                                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(tr("等待授权…", "Waiting…"), style = MaterialTheme.typography.labelMedium)
+                                        } else {
+                                            Text(tr("申请授权", "Request Root"), style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                                TextButton(onClick = { vm.probeRootEnvironment() }) {
+                                    Text(tr("重新检测", "Detect"), style = MaterialTheme.typography.labelMedium)
+                                }
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { showRootAdvanced = !showRootAdvanced }) {
+                                    Text(
+                                        if (showRootAdvanced) tr("收起策略", "Hide") else tr("策略与路径", "Policy"),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showRootAdvanced,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SettingsDivider(indent = 0.dp)
+                                    PolicyOption(
+                                        selected = settings.rootPolicyMode == RootPolicyMode.ALLOWLIST_ONLY,
+                                        title = tr("仅白名单命令（推荐）", "Allow-list only (recommended)"),
+                                        subtitle = tr("仅允许预设安全命令", "Predefined safe commands only")
+                                    ) { vm.setRootPolicyMode(RootPolicyMode.ALLOWLIST_ONLY) }
+                                    PolicyOption(
+                                        selected = settings.rootPolicyMode == RootPolicyMode.CUSTOM_WITH_CONFIRM,
+                                        title = tr("自定义命令 + 逐次确认", "Custom + mandatory approval"),
+                                        subtitle = tr("每条命令均需手动批准", "Approve every command manually")
+                                    ) {
+                                        if (settings.rootPolicyMode != RootPolicyMode.CUSTOM_WITH_CONFIRM) confirmCustomRoot = true
+                                    }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(
+                                            15 to tr("15 分钟", "15m"),
+                                            30 to tr("30 分钟", "30m"),
+                                            60 to tr("1 小时", "1h"),
+                                            0 to tr("长期", "Until revoked")
+                                        ).forEach { (mins, label) ->
+                                            DshnFilterChip(
+                                                selected = settings.rootSessionTtlMinutes == mins,
+                                                onClick = { vm.setRootSessionTtl(mins) },
+                                                label = label
+                                            )
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        DshnTextField(
+                                            value = suDraft,
+                                            onValueChange = { suDraft = it },
+                                            placeholder = tr("自定义 su 路径（留空自动）", "Custom su path (blank = auto)"),
+                                            monospace = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        FilledTonalButton(
+                                            shape = DshnShape.S,
+                                            onClick = {
+                                                vm.updateSettings { it.copy(customSuBinaryPath = suDraft.trim().ifEmpty { null }) }
+                                                vm.probeRootEnvironment()
+                                            }
+                                        ) { Text(tr("保存", "Save")) }
+                                    }
+                                }
+                            }
                         }
-                    )
-                    Row(
-                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(onClick = { openAccessibilitySettings(ctx) }) { Text(tr("打开无障碍设置", "Accessibility settings")) }
-                        OutlinedButton(onClick = { openAppDetails(ctx) }) { Text(tr("应用信息", "App info")) }
                     }
                 }
             }
-            item {
-                val pairingEndpoints = endpoints.filter { it.serviceType == WirelessAdbClient.SERVICE_PAIRING }
-                val connectEndpoints = endpoints.filter { it.serviceType != WirelessAdbClient.SERVICE_PAIRING }
-                val pairingBusy = pairing.stage == AdbPairingStage.PAIRING || pairing.stage == AdbPairingStage.CONNECTING
-                val pairingTone = when (pairing.stage) {
-                    AdbPairingStage.PAIRED_AND_CONNECTED -> PillTone.SUCCESS
-                    AdbPairingStage.PAIRED_ONLY -> PillTone.INFO
-                    AdbPairingStage.SEARCHING,
-                    AdbPairingStage.PAIRING_SERVICE_FOUND,
-                    AdbPairingStage.PAIRING,
-                    AdbPairingStage.CONNECTING -> PillTone.INFO
-                    AdbPairingStage.ERROR -> PillTone.ERROR
-                    AdbPairingStage.IDLE -> PillTone.NEUTRAL
-                }
-                val pairingBadge = when (pairing.stage) {
-                    AdbPairingStage.SEARCHING -> tr("监听中", "Listening")
-                    AdbPairingStage.PAIRING_SERVICE_FOUND -> tr("已发现配对端口", "Port found")
-                    AdbPairingStage.PAIRING -> tr("配对中…", "Pairing…")
-                    AdbPairingStage.CONNECTING -> tr("自动连接中…", "Connecting…")
-                    AdbPairingStage.PAIRED_AND_CONNECTED -> tr("已配对并连接", "Paired & Ready")
-                    AdbPairingStage.PAIRED_ONLY -> tr("已配对", "Paired")
-                    AdbPairingStage.ERROR -> tr("配对失败", "Failed")
-                    AdbPairingStage.IDLE -> if (probe.authorized) tr("已连接", "Connected") else tr("未配对", "Ready")
-                }
 
-                SettingsGroup(
-                    tr("无线 ADB（免电脑自主配对）", "Wireless ADB (PC-free pairing)"),
-                    footer = tr(
-                        "无电脑方案：点「开启配对通知监听」→ 打开「开发者选项 › 无线调试 › 使用配对码配对设备」→ 保持弹窗不关闭，下拉通知栏输入 6 位配对码即可自动配对并连接。也可继续使用电脑 adb tcpip 5555 连接 127.0.0.1:5555。",
-                        "PC-free: tap \"Start pairing listener\" → open Developer options › Wireless debugging › Pair with pairing code → pull down the notification shade and enter the 6-digit code. PC `adb tcpip 5555` also remains supported."
-                    )
-                ) {
-                    SettingsRow(
-                        title = when {
-                            probe.authorized || pairing.stage == AdbPairingStage.PAIRED_AND_CONNECTED ->
-                                tr("已配对并连接", "Paired & connected")
-                            !settings.lastAdbEndpoint.isNullOrBlank() ->
-                                tr("上次连接：", "Last: ") + settings.lastAdbEndpoint
-                            else -> tr("尚未连接无线 ADB", "Wireless ADB not connected")
-                        },
-                        subtitle = pairing.message.takeIf { it.isNotBlank() }
-                            ?: probe.summary.takeIf { it.isNotBlank() }
-                            ?: tr("支持 Android 11+ 本机自主无线调试配对，无需连接电脑", "Supports on-device Android 11+ Wireless debugging pairing without a PC"),
-                        icon = Icons.Rounded.Cable,
-                        iconTint = if (probe.isError || pairing.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        showChevron = false,
-                        trailing = {
-                            if (probe.probing || pairingBusy) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                StatusPill(pairingBadge, pairingTone, showDot = true)
-                            }
+            // 6. Recent Audit Activity (only shown when non-empty, or compact link to Lab)
+            if (audit.isNotEmpty()) {
+                item(key = "recent_audit") {
+                    SettingsGroup(
+                        tr("最近操作记录", "Recent activity"),
+                        headerAction = {
+                            TextButton(
+                                onClick = { confirmClearAudit = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text(tr("清空", "Clear"), style = MaterialTheme.typography.labelSmall) }
                         }
-                    )
-                    Column(
-                        Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (pairing.serviceRunning) {
-                                OutlinedButton(
-                                    onClick = { vm.stopAdbPairingNotificationListener(ctx) },
-                                    modifier = Modifier.testTag("bridge_adb_stop_pairing_listener")
-                                ) { Text(tr("停止配对监听", "Stop listener")) }
-                            } else {
-                                Button(
-                                    onClick = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(ctx)) {
-                                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            vm.startAdbPairingNotificationListener(ctx)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("bridge_adb_start_pairing_listener")
-                                ) { Text(tr("开启配对通知监听", "Start pairing listener")) }
+                        audit.take(5).forEachIndexed { i, e ->
+                            if (i > 0) SettingsDivider(indent = 14.dp)
+                            val d = e.decision.lowercase()
+                            val tone = when {
+                                "block" in d || "denied" in d || "error" in d || "unauthorized" in d -> PillTone.ERROR
+                                "allow" in d -> PillTone.SUCCESS
+                                else -> PillTone.NEUTRAL
                             }
-                            FilledTonalButton(
-                                onClick = { openDeveloperOptions(ctx) },
-                                modifier = Modifier.testTag("bridge_open_dev_options")
-                            ) { Text(tr("打开开发者选项", "Developer options")) }
-                            TextButton(onClick = { showManualPairing = !showManualPairing }) {
-                                Text(if (showManualPairing) tr("收起手动配对", "Hide manual") else tr("分屏手动配对", "Manual pair"))
-                            }
-                        }
-
-                        if (showManualPairing || pairingEndpoints.isNotEmpty()) {
-                            SettingsDivider()
-                            Text(
-                                tr("分屏 / 手动配对（输入配对端口与 6 位配对码）", "Split-screen / manual pairing"),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            if (pairingEndpoints.isNotEmpty()) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    for (ep in pairingEndpoints) {
-                                        DshnFilterChip(
-                                            selected = pairingEndpointDraft == "${ep.host}:${ep.port}",
-                                            onClick = { pairingEndpointDraft = "${ep.host}:${ep.port}" },
-                                            label = tr("配对端口 ", "Pair ") + "${ep.host}:${ep.port}"
-                                        )
-                                    }
-                                }
-                            }
-                            OutlinedTextField(
-                                value = pairingEndpointDraft,
-                                onValueChange = { pairingEndpointDraft = it },
-                                singleLine = true,
-                                label = { Text(tr("IP:配对端口", "IP:pairing port")) },
-                                placeholder = { Text("192.168.1.x:37xxx") },
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                shape = DshnShape.M,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("bridge_adb_pair_endpoint_input")
-                            )
-                            Text(
-                                tr("6 位无线调试配对码", "6-digit pairing code"),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val otpState = when (pairing.stage) {
-                                AdbPairingStage.PAIRED_AND_CONNECTED,
-                                AdbPairingStage.PAIRED_ONLY -> PairingCodeState.Success
-                                AdbPairingStage.ERROR -> PairingCodeState.Error
-                                else -> PairingCodeState.Normal
-                            }
-                            DshnPairingCodeField(
-                                value = pairingCodeDraft,
-                                onValueChange = { pairingCodeDraft = it },
-                                state = otpState,
-                                enabled = !pairingBusy,
-                                modifier = Modifier.testTag("bridge_adb_pair_code_input")
-                            )
-                            Button(
-                                enabled = !pairingBusy && pairingEndpointDraft.contains(':') && pairingCodeDraft.length >= 6,
-                                onClick = {
-                                    val (h, p) = parseHostPort(pairingEndpointDraft)
-                                    vm.pairWirelessAdb(h, p, pairingCodeDraft)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("bridge_adb_pair_submit_button")
-                            ) {
-                                if (pairingBusy) {
-                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(tr("配对并自动连接中…", "Pairing & connecting…"))
-                                } else {
-                                    Text(tr("配对并自动连接", "Pair & auto-connect"))
-                                }
-                            }
-                        }
-
-                        SettingsDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = endpointDraft,
-                                onValueChange = { endpointDraft = it },
-                                singleLine = true,
-                                label = { Text(tr("调试端口 地址:端口", "Connect host:port")) },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                shape = DshnShape.M,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("bridge_adb_endpoint_input")
-                            )
-                            Button(
-                                enabled = endpointDraft.contains(':') && !probe.probing,
-                                modifier = Modifier.testTag("bridge_adb_connect_button"),
-                                onClick = {
-                                    val (host, port) = parseHostPort(endpointDraft)
-                                    vm.testAdbConnection(host, port, settings.adbTransportMode)
-                                }
-                            ) { Text(tr("连接", "Connect")) }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                tr("已发现无线调试端口（${connectEndpoints.size}）", "Discovered debug ports (${connectEndpoints.size})"),
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = { vm.toggleAdbDiscovery() }) {
-                                if (scanning) {
-                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                }
-                                Text(if (scanning) tr("停止扫描", "Stop") else tr("扫描", "Scan"))
-                            }
-                        }
-                        for (ep in connectEndpoints) {
                             Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        endpointDraft = "${ep.host}:${ep.port}"
-                                        vm.testAdbConnection(ep.host, ep.port, settings.adbTransportMode)
-                                    }
-                                    .padding(vertical = 6.dp),
+                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Wifi, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(ep.serviceName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${ep.host}:${ep.port}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        "${e.tool} · ${e.summary}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        timeFmt.format(Date(e.timestampMs)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Text(tr("连接", "Connect"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                StatusPill(e.decision, tone)
                             }
-                        }
-                    }
-                }
-            }
-            item {
-                val (rootText, rootTone) = when (rootAuth.status) {
-                    RootAuthStatus.AUTHORIZED -> tr("已授权", "Authorized") to PillTone.SUCCESS
-                    RootAuthStatus.NO_SU_BINARY -> tr("未检测到 su", "No su") to PillTone.NEUTRAL
-                    RootAuthStatus.DENIED -> tr("被拒绝", "Denied") to PillTone.ERROR
-                    RootAuthStatus.REVOKED -> tr("已撤销", "Revoked") to PillTone.WARNING
-                    RootAuthStatus.ERROR -> tr("出错", "Error") to PillTone.ERROR
-                    RootAuthStatus.NOT_AUTHORIZED -> tr("未授权", "Not authorized") to PillTone.WARNING
-                    RootAuthStatus.UNKNOWN -> tr("未检测", "Unknown") to PillTone.NEUTRAL
-                }
-                SettingsGroup(
-                    tr("Root 授权（可选）", "Root authorization (optional)"),
-                    footer = tr(
-                        "仅支持 Magisk / KernelSU / SukiSU / APatch 等标准 su 授权。任何模式下都禁止访问 DSHN 自身的密钥与审计目录。",
-                        "Only standard su managers (Magisk / KernelSU / SukiSU / APatch) are supported. DSHN's own secrets and audit folder are always off-limits."
-                    )
-                ) {
-                    SettingsRow(
-                        title = tr("超级用户", "Superuser"),
-                        subtitle = buildString {
-                            append(rootAuth.suBinaryPath ?: tr("未检测到 su", "su not found"))
-                            if (rootAuth.suManagerHint.isNotBlank()) append(" · ").append(rootAuth.suManagerHint)
-                            if (rootAuth.selinuxMode.isNotBlank()) append(" · SELinux ").append(rootAuth.selinuxMode)
-                        },
-                        icon = Icons.Rounded.AdminPanelSettings,
-                        iconTint = MaterialTheme.colorScheme.error,
-                        showChevron = false,
-                        trailing = { StatusPill(rootText, rootTone, showDot = true) }
-                    )
-                    Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (rootAuthorized) {
-                                OutlinedButton(
-                                    onClick = { vm.revokeRootAuthorization() },
-                                    modifier = Modifier.testTag("bridge_root_revoke_button"),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                ) { Text(tr("撤销授权", "Revoke")) }
-                            } else {
-                                Button(
-                                    onClick = { vm.requestRootAuthorization() },
-                                    enabled = !rootAuthorizing,
-                                    modifier = Modifier.testTag("bridge_root_request_button")
-                                ) {
-                                    if (rootAuthorizing) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(tr("等待授权弹窗…", "Waiting for prompt…"))
-                                    } else Text(tr("申请 Root 授权", "Request Root"))
-                                }
-                            }
-                            TextButton(onClick = { vm.probeRootEnvironment() }) { Text(tr("重新检测", "Detect")) }
-                        }
-                        Text(tr("命令策略", "Command policy"), style = MaterialTheme.typography.labelLarge)
-                        PolicyOption(
-                            selected = settings.rootPolicyMode == RootPolicyMode.ALLOWLIST_ONLY,
-                            title = tr("仅白名单（推荐）", "Allow-list only (recommended)"),
-                            subtitle = tr("只能执行预设的安全命令", "Only predefined safe commands")
-                        ) { vm.setRootPolicyMode(RootPolicyMode.ALLOWLIST_ONLY) }
-                        PolicyOption(
-                            selected = settings.rootPolicyMode == RootPolicyMode.CUSTOM_WITH_CONFIRM,
-                            title = tr("自定义命令 + 强制逐次确认", "Custom commands + mandatory confirmation"),
-                            subtitle = tr("每条命令都必须由你手动批准", "You must approve every command")
-                        ) {
-                            if (settings.rootPolicyMode != RootPolicyMode.CUSTOM_WITH_CONFIRM) confirmCustomRoot = true
-                        }
-                        Text(tr("授权有效期", "Authorization lifetime"), style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(
-                                15 to tr("15 分钟", "15 min"),
-                                30 to tr("30 分钟", "30 min"),
-                                60 to tr("1 小时", "1 hour"),
-                                0 to tr("手动撤销", "Until revoked")
-                            ).forEach { (mins, label) ->
-                                DshnFilterChip(
-                                    selected = settings.rootSessionTtlMinutes == mins,
-                                    onClick = { vm.setRootSessionTtl(mins) },
-                                    label = label
-                                )
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = suDraft,
-                                onValueChange = { suDraft = it },
-                                singleLine = true,
-                                label = { Text(tr("自定义 su 路径（留空自动检测）", "Custom su path (blank = auto)")) },
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                shape = DshnShape.M,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = {
-                                vm.updateSettings { it.copy(customSuBinaryPath = suDraft.trim().ifEmpty { null }) }
-                                vm.probeRootEnvironment()
-                            }) { Text(tr("保存", "Save")) }
-                        }
-                    }
-                }
-            }
-            item {
-                SettingsGroup(tr("最近的设备操作记录", "Recent device activity")) {
-                    if (audit.isEmpty()) {
-                        Text(
-                            tr("暂无记录", "Nothing yet"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                    audit.take(6).forEachIndexed { i, e ->
-                        if (i > 0) SettingsDivider(indent = 16.dp)
-                        val d = e.decision.lowercase()
-                        val tone = when {
-                            "block" in d || "denied" in d || "error" in d || "unauthorized" in d -> PillTone.ERROR
-                            "allow" in d -> PillTone.SUCCESS
-                            else -> PillTone.NEUTRAL
-                        }
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${e.tool} · ${e.summary}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(timeFmt.format(Date(e.timestampMs)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            StatusPill(e.decision, tone)
-                        }
-                    }
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        if (audit.isNotEmpty()) TextButton(onClick = { confirmClearAudit = true }) { Text(tr("清空", "Clear")) }
-                        TextButton(onClick = onOpenLab) {
-                            Icon(Icons.Rounded.Science, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(tr("打开调试台", "Open lab"))
                         }
                     }
                 }
@@ -844,8 +863,8 @@ fun DeviceBridgeScreen(
         ConfirmDialog(
             title = tr("关闭逐次确认？", "Turn off confirmations?"),
             text = tr(
-                "关闭后，DSH 执行点按、输入、ADB 和 Root 等操作时将不再询问你。屏幕上的内容可能诱导智能体做出危险操作。",
-                "DSH will tap, type and run ADB/Root commands without asking. On-screen content could trick the agent into harmful actions."
+                "关闭后 DSH 执行屏幕点按、ADB 与 Root 操作将不再询问，可能带来误操作风险。",
+                "DSH will execute screen, ADB, and Root actions without prompting."
             ),
             confirmLabel = tr("仍然关闭", "Turn off"),
             destructive = true,
@@ -855,11 +874,8 @@ fun DeviceBridgeScreen(
     }
     if (confirmClearAudit) {
         ConfirmDialog(
-            title = tr("清空设备操作记录？", "Clear device activity log?"),
-            text = tr(
-                "所有设备桥与 Root 操作的审计记录将被永久删除，无法恢复。",
-                "All device bridge and Root audit entries will be permanently deleted."
-            ),
+            title = tr("清空操作记录？", "Clear activity log?"),
+            text = tr("所有设备桥与 Root 审计记录将被删除。", "All device bridge and Root audit entries will be deleted."),
             confirmLabel = tr("清空", "Clear"),
             destructive = true,
             onConfirm = { vm.clearAuditEntries() },
@@ -869,10 +885,7 @@ fun DeviceBridgeScreen(
     if (confirmCustomRoot) {
         ConfirmDialog(
             title = tr("允许自定义 Root 命令？", "Allow custom Root commands?"),
-            text = tr(
-                "DSH 将可以请求执行任意 Root 命令（危险的分区/系统命令仍会被拦截），每条都需要你手动确认。",
-                "DSH may request arbitrary Root commands (destructive partition/system commands stay blocked). Each one needs your approval."
-            ),
+            text = tr("DSH 可请求任意 Root 命令（高危分区命令仍被拦截），每条均需手动确认。", "DSH may request custom Root commands; each requires manual confirmation."),
             confirmLabel = tr("允许", "Allow"),
             destructive = true,
             onConfirm = { vm.setRootPolicyMode(RootPolicyMode.CUSTOM_WITH_CONFIRM) },
@@ -886,14 +899,15 @@ private fun PolicyOption(selected: Boolean, title: String, subtitle: String, onC
     Row(
         Modifier
             .fillMaxWidth()
+            .clip(DshnShape.S)
             .clickable(onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(8.dp))
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(6.dp))
         Column {
             Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

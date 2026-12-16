@@ -287,7 +287,7 @@ internal fun Composer(
         border = BorderStroke(1.dp, composerBorderColor),
         shadowElevation = if (semantic.isDark) 0.dp else if (inputFocused) 5.dp else 3.dp
     ) {
-        Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+        Column(Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 8.dp)) {
             // Pending Vision image attachments + container file uploads strip
             AnimatedVisibility(
                 visible = pendingImages.isNotEmpty() || attachingImage || pendingFiles.isNotEmpty() || attachingFile,
@@ -472,7 +472,7 @@ internal fun Composer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { inputFocused = it.isFocused }
-                    .padding(start = 4.dp, top = 8.dp, bottom = 6.dp, end = 8.dp)
+                    .padding(start = 6.dp, top = 8.dp, bottom = 6.dp, end = 8.dp)
                     .testTag("chat_composer_input"),
                 decorationBox = { inner ->
                     Box {
@@ -516,7 +516,7 @@ internal fun Composer(
                     ComposerChipScroller(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 2.dp, end = 4.dp),
+                            .padding(start = 1.dp, end = 2.dp),
                         rowTag = "composer_action_chips",
                         hintTag = "composer_action_chips_scroll_hint"
                     ) {
@@ -951,9 +951,9 @@ private fun PlanModeToggleChip(
             .testTag("chat_plan_mode_chip")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 Icons.Rounded.EditNote,

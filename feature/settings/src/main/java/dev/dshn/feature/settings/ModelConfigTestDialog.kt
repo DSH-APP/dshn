@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,7 +30,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +55,7 @@ import dev.dshn.core.ui.components.DshnFilterChip
 import dev.dshn.core.ui.components.DshnSelfCheckItem
 import dev.dshn.core.ui.components.DshnSelfCheckList
 import dev.dshn.core.ui.components.DshnSwitch
+import dev.dshn.core.ui.components.DshnTextField
 import dev.dshn.core.ui.components.SelfCheckStatus
 import dev.dshn.core.ui.components.resolveConfigTestStatus
 import dev.dshn.core.ui.tr
@@ -122,13 +121,10 @@ internal fun ThirdPartyModelEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                DshnTextField(
                     value = nameDraft,
                     onValueChange = { nameDraft = it },
-                    singleLine = true,
-                    label = { Text(tr("显示名称", "Display name")) },
-                    shape = DshnShape.S,
-                    modifier = Modifier.fillMaxWidth()
+                    label = tr("显示名称", "Display name")
                 )
 
                 Text(tr("上下文窗口 (Context Window)", "Context Window (tokens)"), style = MaterialTheme.typography.labelLarge)
@@ -141,14 +137,12 @@ internal fun ThirdPartyModelEditorDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                DshnTextField(
                     value = contextDraft,
                     onValueChange = { s -> contextDraft = s.filter { it.isDigit() } },
-                    singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = { Text(tr("上下文 Token 上限", "Max context tokens")) },
-                    shape = DshnShape.S,
-                    modifier = Modifier.fillMaxWidth()
+                    label = tr("上下文 Token 上限", "Max context tokens"),
+                    monospace = true
                 )
 
                 Text(tr("单次最大输出 (Max Tokens)", "Max Output Tokens"), style = MaterialTheme.typography.labelLarge)
@@ -161,14 +155,12 @@ internal fun ThirdPartyModelEditorDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                DshnTextField(
                     value = maxTokDraft,
                     onValueChange = { s -> maxTokDraft = s.filter { it.isDigit() } },
-                    singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    label = { Text(tr("最大输出 Token 数", "Max output tokens")) },
-                    shape = DshnShape.S,
-                    modifier = Modifier.fillMaxWidth()
+                    label = tr("最大输出 Token 数", "Max output tokens"),
+                    monospace = true
                 )
 
                 Text(tr("模型能力", "Capabilities"), style = MaterialTheme.typography.labelLarge)
@@ -325,17 +317,13 @@ internal fun ModelConfigTestDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                DshnTextField(
                     value = state.modelId,
                     onValueChange = { onUpdateOptions(it, null, null, null) },
                     enabled = !state.running,
-                    singleLine = true,
-                    label = { Text(tr("待测试模型 ID", "Model ID to test")) },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    shape = DshnShape.S,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("model_tester_model_input")
+                    label = tr("待测试模型 ID", "Model ID to test"),
+                    monospace = true,
+                    inputTestTag = "model_tester_model_input"
                 )
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

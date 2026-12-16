@@ -14,12 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +44,8 @@ import dev.dshn.core.ui.components.ApprovalCustomOption
 import dev.dshn.core.ui.components.ApprovalMoreOption
 import dev.dshn.core.ui.components.ApprovalRiskClassifier
 import dev.dshn.core.ui.components.DshnApprovalSheet
+import dev.dshn.core.ui.components.DshnFilterChip
+import dev.dshn.core.ui.components.DshnTextField
 import dev.dshn.core.ui.tr
 import dev.dshn.core.ui.DshnShape
 
@@ -248,13 +248,12 @@ fun UserQuestionDialog(
                                 }
                             }
                         }
-                        OutlinedTextField(
+                        DshnTextField(
                             value = customAnswers[q.id].orEmpty(),
                             onValueChange = { customAnswers[q.id] = it },
-                            label = { Text(tr("补充说明（可选）", "Custom answer (optional)")) },
+                            placeholder = tr("补充说明（选填）", "Custom answer (optional)"),
                             singleLine = false,
-                            maxLines = 3,
-                            modifier = Modifier.fillMaxWidth()
+                            maxLines = 3
                         )
                     }
                 }
@@ -302,13 +301,12 @@ internal fun NewChatInDirDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                DshnTextField(
                     value = dir,
                     onValueChange = { dir = it },
-                    singleLine = true,
-                    label = { Text(tr("容器内路径", "Container path")) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    modifier = Modifier.fillMaxWidth()
+                    label = tr("容器内路径", "Container path"),
+                    placeholder = "/root",
+                    monospace = true
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val presets = buildList {
@@ -317,7 +315,11 @@ internal fun NewChatInDirDialog(
                         add("/tmp")
                     }
                     for (p in presets) {
-                        AssistChip(onClick = { dir = p }, label = { Text(p, fontFamily = FontFamily.Monospace) })
+                        DshnFilterChip(
+                            selected = dir.trim() == p,
+                            onClick = { dir = p },
+                            label = p
+                        )
                     }
                 }
             }

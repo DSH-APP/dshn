@@ -162,7 +162,7 @@ internal fun ContextUsageMenuChip(
                 .testTag("context_usage_chip")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = if (showPercent) 6.dp else 9.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 DshnContextRing(

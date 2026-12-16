@@ -30,10 +30,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -219,16 +216,27 @@ private fun GuideStep(n: Int, text: String) {
 }
 
 @Composable
-fun ApiKeyField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+fun ApiKeyField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = "API Key"
+) {
     val trimmed = value.trim()
     val looksOdd = trimmed.isNotEmpty() && !trimmed.startsWith("sk-")
     DshnSecretField(
         value = value,
         onValueChange = onValueChange,
-        label = "API Key",
+        label = label,
         placeholder = "sk-…",
         supportingText = if (looksOdd) {
-            { Text(tr("DeepSeek 的 Key 通常以 sk- 开头，请确认是否粘贴正确", "DeepSeek keys usually start with sk-")) }
+            {
+                Text(
+                    tr("DeepSeek 的 Key 通常以 sk- 开头，请确认是否粘贴正确", "DeepSeek keys usually start with sk-"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         } else null,
         modifier = modifier.testTag("api_key_input")
     )

@@ -128,23 +128,23 @@ internal fun ApprovalPolicyMenuChip(
                 .testTag("approval_policy_menu_chip")
         ) {
             Row(
-                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                modifier = Modifier.padding(start = 7.dp, end = 3.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = tint)
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Text(
                     label,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp)
+                    modifier = Modifier.widthIn(max = 132.dp)
                 )
                 Icon(
                     Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(15.dp)
                         .graphicsLayer { rotationZ = chevronRot },
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
