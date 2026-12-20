@@ -935,9 +935,25 @@ class RuntimeSessionCoordinator(
 
     fun stopRuntime() {
         scope.launch {
-            sessionOpMutex.withLock {
-                runCatching { runtimeController.stopRuntime() }
-                    .onFailure { banner(t("停止失败：${it.message}", "Stop failed: ${it.message}")) }
+            stopRuntimeAndWait()
+        }
+    }
+
+    /** Stops the `:runtime` service and waits until it reaches STOPPED/ERROR (used before backend switches). */
+    suspend fun stopRuntimeAndWait(timeoutMs: Long = 10_000L) {
+        sessionOpMutex.withLock {
+            _sessionAttached.value = false
+            _streaming.value = false
+            runCatching { runtimeController.stopRuntime() }
+                .onFailure { banner(t("停止失败：${it.message}", "Stop failed: ${it.message}")) }
+            runCatching {
+                withTimeout(timeoutMs) {
+                    runtimeStatus.first { st ->
+                        !st.bound ||
+                            st.state == RuntimeLifecycleState.STOPPED ||
+                            st.state == RuntimeLifecycleState.ERROR
+                    }
+                }
             }
         }
     }

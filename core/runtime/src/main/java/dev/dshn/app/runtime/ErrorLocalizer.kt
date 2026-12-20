@@ -191,6 +191,12 @@ object ErrorLocalizer {
                 lower.contains("root authorization was revoked") ->
                 "Root 授权被拒绝或已撤销，请在 Root 管理器中重新授权"
 
+            lower.contains("dshn_chroot_err") || lower.contains("exit=111") ->
+                "Root chroot 启动失败：Ubuntu rootfs 缺少 /bin/sh，请在「设置 → 运行环境」点击修复"
+
+            lower.contains("exit=112") || lower.contains("exit=113") || lower.contains("exit=114") ->
+                "Root chroot 挂载失败（/dev、/proc、/sys 或工作区），请检查 Root 授权或切回 bxroot 模式$rawSuffix"
+
             else -> core
         }
     }

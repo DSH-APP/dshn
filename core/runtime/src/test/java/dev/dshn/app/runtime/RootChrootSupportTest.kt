@@ -59,10 +59,13 @@ class RootChrootSupportTest {
             extraWorkspaceBind = "/data/data/dev.dshn.app/files/security" // must be ignored!
         )
         assertTrue(script.contains("mount --bind /dev"))
+        assertTrue(script.contains("make_private"))
+        assertTrue(script.contains("--make-rprivate"))
         assertTrue(script.contains("mount --bind /dev/pts"))
         assertTrue(script.contains("mount -t proc proc"))
         assertTrue(script.contains("mount --bind /sys"))
         assertTrue(script.contains("run/dshn-bridge"))
+        assertFalse(script.contains("mkdir -p \"\$ROOTFS/dev\" \"\$ROOTFS/dev/pts\""))
         assertFalse(script.contains("files/security"))
         assertTrue(script.contains("exec '/system/bin/chroot'"))
         assertTrue(script.contains("/usr/bin/env -i"))
@@ -76,6 +79,13 @@ class RootChrootSupportTest {
         assertEquals("exit 0", RootChrootSupport.buildFixOwnershipScript("/tmp/u", 0))
         val fix = RootChrootSupport.buildFixOwnershipScript("/data/data/dev.dshn.app/files/linux/ubuntu", 10352)
         assertTrue(fix.contains("chown -hR 10352:10352"))
+        assertTrue(fix.contains("for rel in root tmp opt/dshn; do"))
+        assertTrue(fix.contains("! is_mounted"))
+        assertTrue(fix.contains("opt/node24"))
+
+        val mounts = "tmpfs /dev tmpfs rw 0 0\ntmpfs /data/data/dev.dshn.app/files/linux/ubuntu/dev tmpfs rw 0 0\n"
+        assertTrue(RootChrootSupport.hasActiveChrootMount("/data/data/dev.dshn.app/files/linux/ubuntu", mounts))
+        assertFalse(RootChrootSupport.hasActiveChrootMount("/data/data/dev.dshn.app.alpha/files/linux/ubuntu", mounts))
     }
 
     @Test

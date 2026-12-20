@@ -99,6 +99,29 @@ object RootChrootSupport {
         return BLOCKED_BIND_MARKERS.none { norm.contains(it) }
     }
 
+    fun hasActiveChrootMount(rootfsPath: String, procMountsText: String): Boolean {
+        val prefix = rootfsPath.trimEnd('/') + "/"
+        return procMountsText.lineSequence().any { line ->
+            val cols = line.split(' ')
+            cols.size >= 2 && cols[1].startsWith(prefix)
+        }
+    }
+
+    private fun busyboxMountHelper(): String = """
+        BB_MOUNT=""
+        for bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/busybox; do
+          if [ -x "${'$'}bb" ]; then BB_MOUNT="${'$'}bb mount"; break; fi
+        done
+        make_private() {
+          target="${'$'}1"
+          if [ -n "${'$'}BB_MOUNT" ]; then
+            ${'$'}BB_MOUNT --make-rprivate "${'$'}target" 2>/dev/null || ${'$'}BB_MOUNT --make-rslave "${'$'}target" 2>/dev/null || true
+          else
+            mount --make-rprivate "${'$'}target" 2>/dev/null || mount --make-rslave "${'$'}target" 2>/dev/null || true
+          fi
+        }
+    """.trimIndent()
+
     fun buildMountScript(
         rootfsPath: String,
         bridgeDirPath: String,
@@ -112,7 +135,10 @@ object RootChrootSupport {
             """
             if [ -d $w ]; then
               mkdir -p "${'$'}ROOTFS/mnt/workspace"
-              is_mounted "${'$'}ROOTFS/mnt/workspace" || mount --bind $w "${'$'}ROOTFS/mnt/workspace" || exit 114
+              if ! is_mounted "${'$'}ROOTFS/mnt/workspace"; then
+                mount --bind $w "${'$'}ROOTFS/mnt/workspace" || exit 114
+                make_private "${'$'}ROOTFS/mnt/workspace"
+              fi
             fi
             """.trimIndent()
         } else {
@@ -129,15 +155,33 @@ object RootChrootSupport {
             is_mounted() {
               awk -v target="${'$'}1" '${'$'}2 == target { found=1 } END { exit (found ? 0 : 1) }' /proc/mounts
             }
-            mkdir -p "${'$'}ROOTFS/dev" "${'$'}ROOTFS/dev/pts" "${'$'}ROOTFS/dev/shm" "${'$'}ROOTFS/proc" "${'$'}ROOTFS/sys" "${'$'}ROOTFS/run/dshn-bridge" "${'$'}ROOTFS/tmp" "${'$'}ROOTFS/root"
+            ${busyboxMountHelper()}
+            mkdir -p "${'$'}ROOTFS/dev" "${'$'}ROOTFS/proc" "${'$'}ROOTFS/sys" "${'$'}ROOTFS/run/dshn-bridge" "${'$'}ROOTFS/tmp" "${'$'}ROOTFS/root"
             chmod 1777 "${'$'}ROOTFS/tmp" 2>/dev/null || true
-            is_mounted "${'$'}ROOTFS/dev" || mount --bind /dev "${'$'}ROOTFS/dev" || exit 112
-            is_mounted "${'$'}ROOTFS/dev/pts" || mount --bind /dev/pts "${'$'}ROOTFS/dev/pts" || exit 112
-            is_mounted "${'$'}ROOTFS/dev/shm" || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "${'$'}ROOTFS/dev/shm" || true
-            is_mounted "${'$'}ROOTFS/proc" || mount -t proc proc "${'$'}ROOTFS/proc" || mount --bind /proc "${'$'}ROOTFS/proc" || exit 112
-            is_mounted "${'$'}ROOTFS/sys" || mount --bind /sys "${'$'}ROOTFS/sys" || exit 112
-            if [ -d "${'$'}BRIDGE" ]; then
-              is_mounted "${'$'}ROOTFS/run/dshn-bridge" || mount --bind "${'$'}BRIDGE" "${'$'}ROOTFS/run/dshn-bridge" || exit 113
+            if ! is_mounted "${'$'}ROOTFS/dev"; then
+              mount --bind /dev "${'$'}ROOTFS/dev" || exit 112
+              make_private "${'$'}ROOTFS/dev"
+            fi
+            if [ -d "${'$'}ROOTFS/dev/pts" ] && ! is_mounted "${'$'}ROOTFS/dev/pts"; then
+              mount --bind /dev/pts "${'$'}ROOTFS/dev/pts" || exit 112
+              make_private "${'$'}ROOTFS/dev/pts"
+            fi
+            # Only mount tmpfs on /dev/shm if it already exists (never mkdir inside shared host /dev).
+            if [ -d "${'$'}ROOTFS/dev/shm" ] && ! is_mounted "${'$'}ROOTFS/dev/shm"; then
+              mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "${'$'}ROOTFS/dev/shm" || true
+              make_private "${'$'}ROOTFS/dev/shm"
+            fi
+            if ! is_mounted "${'$'}ROOTFS/proc"; then
+              mount -t proc proc "${'$'}ROOTFS/proc" || mount --bind /proc "${'$'}ROOTFS/proc" || exit 112
+              make_private "${'$'}ROOTFS/proc"
+            fi
+            if ! is_mounted "${'$'}ROOTFS/sys"; then
+              mount --bind /sys "${'$'}ROOTFS/sys" || exit 112
+              make_private "${'$'}ROOTFS/sys"
+            fi
+            if [ -d "${'$'}BRIDGE" ] && ! is_mounted "${'$'}ROOTFS/run/dshn-bridge"; then
+              mount --bind "${'$'}BRIDGE" "${'$'}ROOTFS/run/dshn-bridge" || exit 113
+              make_private "${'$'}ROOTFS/run/dshn-bridge"
             fi
             $wsBlock
         """.trimIndent()
@@ -210,12 +254,29 @@ object RootChrootSupport {
         val r = shellSingleQuote(rootfsPath.trimEnd('/'))
         return """
             ROOTFS=$r
-            for rel in root/.dsh root/.dsh-terminal root/.cache/dshn-v8; do
+            is_mounted() {
+              awk -v target="${'$'}1" '${'$'}2 == target { found=1 } END { exit (found ? 0 : 1) }' /proc/mounts
+            }
+            for rel in root tmp opt/dshn; do
               d="${'$'}ROOTFS/${'$'}rel"
-              if [ -d "${'$'}d" ]; then
+              if [ -d "${'$'}d" ] && ! is_mounted "${'$'}d"; then
                 chown -hR $appUid:$appUid "${'$'}d" 2>/dev/null || true
               fi
             done
+            if [ -f "${'$'}ROOTFS/etc/resolv.conf" ] && ! is_mounted "${'$'}ROOTFS/etc/resolv.conf"; then
+              chown -h $appUid:$appUid "${'$'}ROOTFS/etc/resolv.conf" 2>/dev/null || true
+            fi
+            if [ -d "${'$'}ROOTFS/opt/node24" ] && ! is_mounted "${'$'}ROOTFS/opt/node24"; then
+              BB_FIND=""
+              for bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/busybox; do
+                if [ -x "${'$'}bb" ]; then BB_FIND="${'$'}bb find"; break; fi
+              done
+              if [ -n "${'$'}BB_FIND" ]; then
+                ${'$'}BB_FIND "${'$'}ROOTFS/opt/node24" -xdev ! -user $appUid -exec chown -h $appUid:$appUid {} + 2>/dev/null || true
+              else
+                find "${'$'}ROOTFS/opt/node24" ! -user $appUid -exec chown -h $appUid:$appUid {} + 2>/dev/null || true
+              fi
+            fi
         """.trimIndent()
     }
 

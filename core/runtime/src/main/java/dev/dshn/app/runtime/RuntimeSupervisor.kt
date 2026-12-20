@@ -390,9 +390,14 @@ class RuntimeSupervisor(
             val exitCode = waitBrieflyForExitCode(proc)
             val detailMsg = formatInitFailure(t.message, exitCode)
             val localizedInit = ErrorLocalizer.localize(detailMsg, isZh = true)
+            val chrootTip = if (activeBackend == ContainerBackendMode.ROOT_CHROOT) {
+                "（请确认 Root 授权未撤销，或前往「设置 → 运行环境」切回 bxroot）"
+            } else {
+                ""
+            }
             appendLog("[acp] initialize failed: $detailMsg")
-            doStopLocked("ACP 初始化失败：$localizedInit")
-            updateState(RuntimeLifecycleState.ERROR, "ACP 初始化失败：$localizedInit")
+            doStopLocked("ACP 初始化失败：$localizedInit$chrootTip")
+            updateState(RuntimeLifecycleState.ERROR, "ACP 初始化失败：$localizedInit$chrootTip")
             return
         }
 

@@ -276,6 +276,9 @@ class ContainerLauncher(
     ): Pair<List<String>, Map<String, String>> {
         ensureDirs()
         val mode = effectiveBackendMode()
+        if (mode == ContainerBackendMode.BXROOT && isRootfsChrootMounted()) {
+            unmountChrootQuietly()
+        }
         val (cmd, envOverlay) = buildInvocation(
             mode = mode,
             guestExe = guestExe,
@@ -307,6 +310,9 @@ class ContainerLauncher(
     ): Process {
         ensureDirs()
         val mode = backendOverride ?: effectiveBackendMode()
+        if (mode == ContainerBackendMode.BXROOT && isRootfsChrootMounted()) {
+            unmountChrootQuietly()
+        }
         val (cmd, envOverlay) = buildInvocation(
             mode = mode,
             guestExe = guestExe,
@@ -339,8 +345,19 @@ class ContainerLauncher(
         return captureProcess(proc, timeoutSec)
     }
 
-    /** Explicitly tests whether `su` + `chroot` works right now and reports uid/seccomp/node status. */
-    fun verifyRootChroot(timeoutSec: Long = 15): RootChrootSupport.ChrootProbeResult {
+    fun isRootfsChrootMounted(): Boolean {
+        val mounts = runCatching { File("/proc/mounts").readText(Charsets.UTF_8) }.getOrNull() ?: return false
+        return RootChrootSupport.hasActiveChrootMount(rootfs.absolutePath, mounts)
+    }
+
+    /**
+     * Explicitly tests whether `su` + `chroot` works right now and reports uid/seccomp/node status.
+     * When [unmountAfter] is `true` (or whenever verification fails), detaches chroot mounts cleanly.
+     */
+    fun verifyRootChroot(
+        timeoutSec: Long = 15,
+        unmountAfter: Boolean = true
+    ): RootChrootSupport.ChrootProbeResult {
         ensureDirs()
         val su = detectSuBinary()
             ?: return RootChrootSupport.ChrootProbeResult(
@@ -366,6 +383,7 @@ class ContainerLauncher(
             val proc = ProcessBuilder(listOf(su, "-c", script)).redirectErrorStream(false).start()
             captureProcess(proc, timeoutSec)
         }.getOrElse { err ->
+            unmountChrootQuietly()
             return RootChrootSupport.ChrootProbeResult(
                 ok = false,
                 suBinary = su,
@@ -373,7 +391,11 @@ class ContainerLauncher(
                 error = ErrorLocalizer.localize(err.message ?: err.javaClass.simpleName, isZh = true)
             )
         }
-        return RootChrootSupport.parseProbeOutput(res.exitCode, res.stdout, res.stderr, su, chrootCmd)
+        val parsed = RootChrootSupport.parseProbeOutput(res.exitCode, res.stdout, res.stderr, su, chrootCmd)
+        if (unmountAfter || !parsed.ok) {
+            unmountChrootQuietly()
+        }
+        return parsed
     }
 
     fun killChrootProcessQuietly(hostPid: Int) {

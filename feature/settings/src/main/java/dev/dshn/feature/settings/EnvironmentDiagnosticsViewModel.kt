@@ -23,6 +23,7 @@ import dev.dshn.app.runtime.RootChrootSupport
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.runtime.SelfTestReport
+import dev.dshn.app.runtime.TerminalPtySession
 import dev.dshn.app.security.AuditLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +42,7 @@ import java.io.File
 class EnvironmentDiagnosticsViewModel(
     private val settingsStore: SettingsStore,
     private val containerLauncher: ContainerLauncher,
+    private val terminalPty: TerminalPtySession,
     private val envManager: EnvManager,
     private val environmentCoordinator: EnvironmentCoordinator,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
@@ -91,7 +93,7 @@ class EnvironmentDiagnosticsViewModel(
             _chrootSwitching.value = true
             try {
                 if (mode == ContainerBackendMode.ROOT_CHROOT) {
-                    val probe = containerLauncher.verifyRootChroot()
+                    val probe = containerLauncher.verifyRootChroot(unmountAfter = false)
                     _chrootProbe.value = probe
                     if (!probe.ok) {
                         statusBannerBus.showLocalized(
@@ -101,6 +103,8 @@ class EnvironmentDiagnosticsViewModel(
                         return@launch
                     }
                     runCatching { rootAuthManager.probeEnvironment(settingsStore.current().customSuBinaryPath) }
+                    terminalPty.stop()
+                    runtimeSessionCoordinator.stopRuntimeAndWait()
                     settingsStore.update { it.copy(containerBackend = ContainerBackendMode.ROOT_CHROOT) }
                     auditLogger.log(
                         "root",
@@ -115,7 +119,9 @@ class EnvironmentDiagnosticsViewModel(
                         "Switched to Root chroot mode; restarting runtime"
                     )
                 } else {
-                    runtimeSessionCoordinator.stopRuntime()
+                    terminalPty.stop()
+                    runtimeSessionCoordinator.stopRuntimeAndWait()
+                    containerLauncher.killChrootProcessQuietly(-1)
                     containerLauncher.unmountChrootQuietly()
                     containerLauncher.fixChrootOwnershipQuietly()
                     _chrootProbe.value = null
@@ -139,7 +145,8 @@ class EnvironmentDiagnosticsViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             _chrootSwitching.value = true
             try {
-                val probe = containerLauncher.verifyRootChroot()
+                val keepMounts = settingsStore.current().containerBackend == ContainerBackendMode.ROOT_CHROOT
+                val probe = containerLauncher.verifyRootChroot(unmountAfter = !keepMounts)
                 _chrootProbe.value = probe
                 _suDetected.value = containerLauncher.detectSuBinary() != null && containerLauncher.detectChrootCommand() != null
                 statusBannerBus.showLocalized(
@@ -263,6 +270,7 @@ class EnvironmentDiagnosticsViewModel(
     class Factory(
         private val settingsStore: SettingsStore,
         private val containerLauncher: ContainerLauncher,
+        private val terminalPty: TerminalPtySession,
         private val envManager: EnvManager,
         private val environmentCoordinator: EnvironmentCoordinator,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
@@ -278,6 +286,7 @@ class EnvironmentDiagnosticsViewModel(
             return EnvironmentDiagnosticsViewModel(
                 settingsStore = settingsStore,
                 containerLauncher = containerLauncher,
+                terminalPty = terminalPty,
                 envManager = envManager,
                 environmentCoordinator = environmentCoordinator,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,

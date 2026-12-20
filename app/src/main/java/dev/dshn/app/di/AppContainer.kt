@@ -209,6 +209,7 @@ class AppContainer(application: Application) {
         EnvironmentDiagnosticsViewModel.Factory(
             settingsStore = settingsStore,
             containerLauncher = containerLauncher,
+            terminalPty = terminalPty,
             envManager = envManager,
             environmentCoordinator = environmentCoordinator,
             runtimeSessionCoordinator = runtimeSessionCoordinator,
