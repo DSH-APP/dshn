@@ -48,6 +48,14 @@ enum class AdbTransportMode { AUTO, PLAIN_TCP, TLS }
 enum class AsrMode { AUTO, CLOUD, SYSTEM }
 
 @Serializable
+enum class ContainerBackendMode(val envValue: String) {
+    /** Default rootless user-space runtime (bxroot LD_PRELOAD). */
+    BXROOT("bxroot"),
+    /** True Linux chroot via authorized host su (requires Root; removes seccomp restrictions). */
+    ROOT_CHROOT("root-chroot")
+}
+
+@Serializable
 enum class VirtualDisplayResolutionPreset(
     val width: Int,
     val height: Int,
@@ -119,7 +127,9 @@ data class AppSettings(
     /** Active ACP agent profile ID; defaults to built-in DSH. */
     val activeAgentProfileId: String = AgentProfile.BUILTIN_DSH_ID,
     /** User-added custom ACP-compatible stdio agent profiles (e.g. Codex, Claude Code, Gemini CLI). */
-    val customAgentProfiles: List<AgentProfile> = emptyList()
+    val customAgentProfiles: List<AgentProfile> = emptyList(),
+    /** Container execution backend: default rootless bxroot or optional real Root chroot. */
+    val containerBackend: ContainerBackendMode = ContainerBackendMode.BXROOT
 )
 
 /**
@@ -173,6 +183,9 @@ class SettingsStore(
     val credentialRevision: StateFlow<Long> = _credentialRevision.asStateFlow()
 
     fun current(): AppSettings = _settings.value
+
+    /** Reads settings.json directly from disk so cross-process callers (`:runtime`) never see stale state. */
+    fun readFreshSettings(): AppSettings = loadSettings()
 
     fun update(transform: (AppSettings) -> AppSettings): AppSettings {
         val prev = _settings.value

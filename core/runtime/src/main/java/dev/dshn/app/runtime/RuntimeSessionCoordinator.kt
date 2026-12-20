@@ -738,7 +738,11 @@ class RuntimeSessionCoordinator(
                                         "DeepSeek 官方账号登录已过期，请前往「设置 → 模型与 API Key」重新登录，或配置官方 API Key。",
                                         "DeepSeek account session expired. Sign in again under Settings → Model & API Key, or set an official API key."
                                     )
-                                    else -> t("本轮出错：${ev.errorMessage}", "Prompt error: ${ev.errorMessage}")
+                                    else -> {
+                                        val isZh = resolveIsZhLocale(settingsStore.current().localeMode)
+                                        val localized = ErrorLocalizer.localize(ev.errorMessage, isZh = isZh)
+                                        t("本轮出错：$localized", "Prompt error: $localized")
+                                    }
                                 }
                                 _interruptedTurnBanner.value = msg
                                 note = msg
@@ -793,10 +797,11 @@ class RuntimeSessionCoordinator(
     }
 
     private fun localizeInterruptedMessage(raw: String): String {
-        if (!raw.startsWith("TOOL_OUTCOME_UNKNOWN")) return raw
+        if (!raw.startsWith("TOOL_OUTCOME_UNKNOWN")) return ErrorLocalizer.localize(raw, isZh = resolveIsZhLocale(settingsStore.current().localeMode))
         val reason = Regex("""\((.*)\)""").find(raw)?.groupValues?.getOrNull(1).orEmpty()
+        val localizedReason = if (reason.isNotBlank()) ErrorLocalizer.localize(reason, isZh = true) else ""
         return t(
-            "运行环境在这一轮执行中途退出" + (if (reason.isNotBlank()) "（$reason）" else "") +
+            "运行环境在这一轮执行中途退出" + (if (localizedReason.isNotBlank()) "（$localizedReason）" else "") +
                 "，正在执行的工具结果未知。请先检查工作目录，再决定是否重试。",
             raw.removePrefix("TOOL_OUTCOME_UNKNOWN:").trim()
         )

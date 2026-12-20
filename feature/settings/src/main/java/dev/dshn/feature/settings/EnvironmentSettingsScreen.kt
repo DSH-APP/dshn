@@ -8,15 +8,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.data.ContainerBackendMode
 import dev.dshn.app.runtime.EnvManager
+import dev.dshn.app.runtime.ErrorLocalizer
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.CheckRow
@@ -61,6 +67,10 @@ fun EnvironmentSettingsScreen(
     onBack: () -> Unit
 ) {
     val manifest by vm.envManifest.collectAsStateWithLifecycle()
+    val appSettings by vm.settings.collectAsStateWithLifecycle()
+    val chrootSwitching by vm.chrootSwitching.collectAsStateWithLifecycle()
+    val chrootProbe by vm.chrootProbe.collectAsStateWithLifecycle()
+    val suDetected by vm.suDetected.collectAsStateWithLifecycle()
     val bundled by vm.bundledEnvManifest.collectAsStateWithLifecycle()
     val install by vm.envInstallProgress.collectAsStateWithLifecycle()
     val checking by vm.envChecking.collectAsStateWithLifecycle()
@@ -77,6 +87,7 @@ fun EnvironmentSettingsScreen(
 
     var confirmUpgrade by remember { mutableStateOf(false) }
     var confirmReinstall by remember { mutableStateOf(false) }
+    var confirmEnableChroot by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf<String?>(null) }
     var showManualGuide by rememberSaveable { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
@@ -103,7 +114,10 @@ fun EnvironmentSettingsScreen(
                 item {
                     InfoBanner(
                         title = tr("内置环境安装失败", "Bundled install failed"),
-                        text = install.error.orEmpty(),
+                        text = tr(
+                            ErrorLocalizer.localize(install.error.orEmpty(), isZh = true),
+                            ErrorLocalizer.localize(install.error.orEmpty(), isZh = false)
+                        ),
                         tone = PillTone.ERROR,
                         actionLabel = if (bundled != null) tr("重试", "Retry") else null,
                         onAction = if (bundled != null) ({ vm.installBundledEnvironment(reinstall = false) }) else null
@@ -185,6 +199,103 @@ fun EnvironmentSettingsScreen(
                     checks.forEach { c ->
                         SettingsDivider(indent = 16.dp)
                         CheckRow(c, checking || install.inProgress)
+                    }
+                    SettingsDivider(indent = 16.dp)
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tr("当前容器后端", "Container backend"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            text = if (appSettings.containerBackend == ContainerBackendMode.ROOT_CHROOT) {
+                                tr("Root chroot", "Root chroot")
+                            } else {
+                                "bxroot"
+                            },
+                            tone = if (appSettings.containerBackend == ContainerBackendMode.ROOT_CHROOT) {
+                                PillTone.WARNING
+                            } else {
+                                PillTone.INFO
+                            },
+                            showDot = false
+                        )
+                    }
+                }
+            }
+
+            item {
+                val isChroot = appSettings.containerBackend == ContainerBackendMode.ROOT_CHROOT
+                SettingsGroup(
+                    tr("容器后端模式", "Container backend mode"),
+                    footer = tr(
+                        "切换后端会重启运行环境。Root chroot 通过已授权 su 挂载 /dev、/dev/pts、/proc、/sys 并执行真 chroot，解除系统 seccomp 限制并获得真实 uid=0 能力。",
+                        "Switching restarts the runtime. Root chroot mounts /dev, /dev/pts, /proc, /sys via authorized su and runs a real chroot without app seccomp restrictions."
+                    )
+                ) {
+                    SettingsRow(
+                        title = tr("bxroot（默认 · 免 Root）", "bxroot (default, rootless)"),
+                        subtitle = tr("用户态 LD_PRELOAD 路径兼容层，受系统 seccomp 限制", "User-space LD_PRELOAD layer; subject to Android seccomp"),
+                        icon = Icons.Rounded.Layers,
+                        enabled = !chrootSwitching && !install.inProgress,
+                        trailing = {
+                            if (!isChroot) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = tr("已选中", "Selected"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        onClick = {
+                            if (isChroot) vm.selectContainerBackend(ContainerBackendMode.BXROOT)
+                        },
+                        showChevron = false
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        title = tr("Root chroot（真 Linux 环境）", "Root chroot (real Linux)"),
+                        subtitle = when {
+                            !suDetected -> tr("未检测到 su 或 chroot 命令", "No su or chroot binary detected")
+                            chrootProbe?.ok == true -> tr(
+                                "已校验 · Seccomp=${chrootProbe?.seccompMode?.ifBlank { "?" }} · Node ${chrootProbe?.nodeVersion}",
+                                "Verified · Seccomp=${chrootProbe?.seccompMode?.ifBlank { "?" }} · Node ${chrootProbe?.nodeVersion}"
+                            )
+                            chrootProbe != null -> chrootProbe?.error ?: tr("检测未通过", "Check failed")
+                            else -> tr("需要 Magisk / KernelSU / APatch 授权，解除 seccomp 拦截", "Requires su authorization; bypasses seccomp")
+                        },
+                        icon = Icons.Rounded.Security,
+                        iconTint = if (isChroot) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                        enabled = !chrootSwitching && !install.inProgress && manifest.rootfsReady,
+                        trailing = {
+                            when {
+                                chrootSwitching -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                isChroot -> Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = tr("已选中", "Selected"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        onClick = {
+                            if (!isChroot) confirmEnableChroot = true
+                        },
+                        showChevron = false
+                    )
+                    if (suDetected && manifest.rootfsReady) {
+                        SettingsDivider()
+                        SettingsRow(
+                            title = tr("检测 Root chroot 可用性", "Test Root chroot"),
+                            icon = Icons.Rounded.Verified,
+                            enabled = !chrootSwitching && !install.inProgress,
+                            onClick = { vm.probeRootChrootNow() },
+                            showChevron = false
+                        )
                     }
                 }
             }
@@ -326,6 +437,22 @@ fun EnvironmentSettingsScreen(
         }
     }
 
+    if (confirmEnableChroot) {
+        ConfirmDialog(
+            title = tr("启用 Root chroot 模式？", "Enable Root chroot mode?"),
+            text = tr(
+                "启用后容器将以宿主机真实 root（uid=0）通过真 chroot 运行，不再受应用 seccomp 策略限制，但容器内执行的命令将拥有完整系统权限。是否立即校验并切换？",
+                "The container will run as host root (uid=0) inside a real chroot without app seccomp limits. Commands inside will have full system privileges. Verify and switch now?"
+            ),
+            confirmLabel = tr("校验并启用", "Verify & enable"),
+            destructive = true,
+            onConfirm = {
+                confirmEnableChroot = false
+                vm.selectContainerBackend(ContainerBackendMode.ROOT_CHROOT)
+            },
+            onDismiss = { confirmEnableChroot = false }
+        )
+    }
     if (confirmReinstall) {
         ConfirmDialog(
             title = tr("修复内置运行环境？", "Repair bundled runtime?"),

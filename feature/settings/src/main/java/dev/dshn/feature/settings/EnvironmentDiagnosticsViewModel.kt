@@ -6,22 +6,28 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.dshn.app.bridge.DshnAccessibilityService
 import dev.dshn.app.bridge.RootAuthManager
+import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.ClipboardHelper
+import dev.dshn.app.data.ContainerBackendMode
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.BundledEnvManifest
+import dev.dshn.app.runtime.ContainerLauncher
 import dev.dshn.app.runtime.DshUpgradeReport
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManager
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvSnapshotInfo
 import dev.dshn.app.runtime.EnvironmentCoordinator
+import dev.dshn.app.runtime.RootChrootSupport
 import dev.dshn.app.runtime.RuntimeSessionCoordinator
 import dev.dshn.app.runtime.RuntimeUiStatus
 import dev.dshn.app.runtime.SelfTestReport
 import dev.dshn.app.security.AuditLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -34,6 +40,7 @@ import java.io.File
 
 class EnvironmentDiagnosticsViewModel(
     private val settingsStore: SettingsStore,
+    private val containerLauncher: ContainerLauncher,
     private val envManager: EnvManager,
     private val environmentCoordinator: EnvironmentCoordinator,
     private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
@@ -49,6 +56,14 @@ class EnvironmentDiagnosticsViewModel(
         encodeDefaults = true
     }
 
+    val settings: StateFlow<AppSettings> = settingsStore.settings
+    private val _chrootSwitching = MutableStateFlow(false)
+    val chrootSwitching: StateFlow<Boolean> = _chrootSwitching.asStateFlow()
+    private val _chrootProbe = MutableStateFlow<RootChrootSupport.ChrootProbeResult?>(null)
+    val chrootProbe: StateFlow<RootChrootSupport.ChrootProbeResult?> = _chrootProbe.asStateFlow()
+    private val _suDetected = MutableStateFlow(false)
+    val suDetected: StateFlow<Boolean> = _suDetected.asStateFlow()
+
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val bundledEnvManifest: StateFlow<BundledEnvManifest?> = environmentCoordinator.bundledEnvManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
@@ -62,8 +77,87 @@ class EnvironmentDiagnosticsViewModel(
     val runtimeLogs: StateFlow<List<String>> = runtimeSessionCoordinator.runtimeLogs
 
     fun onEnvironmentEntered() {
+        _suDetected.value = containerLauncher.detectSuBinary() != null && containerLauncher.detectChrootCommand() != null
         environmentCoordinator.refreshSnapshots()
         environmentCoordinator.refreshEnvironment()
+    }
+
+    fun selectContainerBackend(mode: ContainerBackendMode) {
+        if (_chrootSwitching.value) return
+        val current = settingsStore.current().containerBackend
+        if (current == mode && mode != ContainerBackendMode.ROOT_CHROOT) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _chrootSwitching.value = true
+            try {
+                if (mode == ContainerBackendMode.ROOT_CHROOT) {
+                    val probe = containerLauncher.verifyRootChroot()
+                    _chrootProbe.value = probe
+                    if (!probe.ok) {
+                        statusBannerBus.showLocalized(
+                            "无法启用 Root chroot：${probe.error ?: "授权或挂载失败"}",
+                            "Cannot enable Root chroot: ${probe.error ?: "auth or mount failed"}"
+                        )
+                        return@launch
+                    }
+                    runCatching { rootAuthManager.probeEnvironment(settingsStore.current().customSuBinaryPath) }
+                    settingsStore.update { it.copy(containerBackend = ContainerBackendMode.ROOT_CHROOT) }
+                    auditLogger.log(
+                        "root",
+                        "container_backend",
+                        "switched",
+                        "Switched container backend to root-chroot",
+                        "uid=${probe.uidOutput}; seccomp=${probe.seccompMode}; node=${probe.nodeVersion}"
+                    )
+                    runtimeSessionCoordinator.restartRuntime()
+                    statusBannerBus.showLocalized(
+                        "已切换至 Root chroot 模式（Seccomp=${probe.seccompMode.ifBlank { "?" }}），正在重启运行环境",
+                        "Switched to Root chroot mode; restarting runtime"
+                    )
+                } else {
+                    runtimeSessionCoordinator.stopRuntime()
+                    containerLauncher.unmountChrootQuietly()
+                    containerLauncher.fixChrootOwnershipQuietly()
+                    _chrootProbe.value = null
+                    settingsStore.update { it.copy(containerBackend = ContainerBackendMode.BXROOT) }
+                    auditLogger.log("root", "container_backend", "switched", "Switched container backend to bxroot")
+                    runtimeSessionCoordinator.restartRuntime()
+                    statusBannerBus.showLocalized(
+                        "已切换回 bxroot（默认免 Root），正在重启运行环境",
+                        "Switched back to bxroot; restarting runtime"
+                    )
+                }
+            } finally {
+                _suDetected.value = containerLauncher.detectSuBinary() != null && containerLauncher.detectChrootCommand() != null
+                _chrootSwitching.value = false
+            }
+        }
+    }
+
+    fun probeRootChrootNow() {
+        if (_chrootSwitching.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _chrootSwitching.value = true
+            try {
+                val probe = containerLauncher.verifyRootChroot()
+                _chrootProbe.value = probe
+                _suDetected.value = containerLauncher.detectSuBinary() != null && containerLauncher.detectChrootCommand() != null
+                statusBannerBus.showLocalized(
+                    if (probe.ok) {
+                        "Root chroot 检测通过：${probe.uidOutput} · Seccomp=${probe.seccompMode.ifBlank { "?" }} · Node ${probe.nodeVersion}"
+                    } else {
+                        "Root chroot 检测失败：${probe.error ?: "未知错误"}"
+                    },
+                    if (probe.ok) {
+                        "Root chroot verified: ${probe.uidOutput} (seccomp=${probe.seccompMode})"
+                    } else {
+                        "Root chroot check failed: ${probe.error ?: "unknown error"}"
+                    }
+                )
+            } finally {
+                _chrootSwitching.value = false
+            }
+        }
     }
 
     fun onDiagnosticsEntered() {
@@ -132,6 +226,7 @@ class EnvironmentDiagnosticsViewModel(
                 put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
                 put("hasApiKey", settingsStore.hasApiKey.value)
                 put("permissionTier", s.permissionMode.envValue)
+                put("containerBackend", s.containerBackend.envValue)
                 put("bridgeEnabled", s.bridgeEnabled)
                 put("allowAccessibilityRead", s.allowAccessibilityRead)
                 put("allowAccessibilityControl", s.allowAccessibilityControl)
@@ -167,6 +262,7 @@ class EnvironmentDiagnosticsViewModel(
 
     class Factory(
         private val settingsStore: SettingsStore,
+        private val containerLauncher: ContainerLauncher,
         private val envManager: EnvManager,
         private val environmentCoordinator: EnvironmentCoordinator,
         private val runtimeSessionCoordinator: RuntimeSessionCoordinator,
@@ -181,6 +277,7 @@ class EnvironmentDiagnosticsViewModel(
             require(modelClass.isAssignableFrom(EnvironmentDiagnosticsViewModel::class.java))
             return EnvironmentDiagnosticsViewModel(
                 settingsStore = settingsStore,
+                containerLauncher = containerLauncher,
                 envManager = envManager,
                 environmentCoordinator = environmentCoordinator,
                 runtimeSessionCoordinator = runtimeSessionCoordinator,

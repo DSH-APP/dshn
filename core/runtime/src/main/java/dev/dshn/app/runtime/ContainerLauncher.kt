@@ -2,17 +2,27 @@ package dev.dshn.app.runtime
 
 import android.content.Context
 import android.os.Build
+import android.os.Process as AndroidProcess
 import android.util.Log
+import dev.dshn.app.data.ContainerBackendMode
+import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.mergeLoopbackNoProxy
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * bxroot container launcher wrapper.
- * Paths are canonicalized to `/data/data/<pkg>/...` so bxroot selftests succeed on Android.
- * Minimum bind set only (`/dev`, `/proc`, `/sys`, plus app-private bridge socket dir and optional explicit workspace).
+ * Container launcher supporting both:
+ * - [ContainerBackendMode.BXROOT]: default rootless user-space compatibility layer (`LD_PRELOAD`)
+ * - [ContainerBackendMode.ROOT_CHROOT]: real Linux `chroot` via authorized host `su` (full `uid=0`,
+ *   no app seccomp filter, native `/dev`, `/dev/pts`, `/proc`, `/sys`, and `/run/dshn-bridge` binds)
+ *
+ * Paths are canonicalized to `/data/data/<pkg>/...` so both bxroot and chroot operate on the same rootfs.
+ * Minimum bind set only (`/dev`, `/dev/pts`, `/proc`, `/sys`, plus app-private bridge socket dir and optional explicit workspace).
  */
-class ContainerLauncher(private val context: Context) {
+class ContainerLauncher(
+    private val context: Context,
+    private val settingsStore: SettingsStore = SettingsStore(context)
+) {
 
     val nativeLibDir: File = File(context.applicationInfo.nativeLibraryDir)
     private val launcher: File = File(nativeLibDir, "libbxroot.so")
@@ -41,6 +51,33 @@ class ContainerLauncher(private val context: Context) {
         }
     }
 
+    /** Reads the latest persisted backend preference directly from disk for cross-process consistency. */
+    fun requestedBackendMode(): ContainerBackendMode =
+        settingsStore.readFreshSettings().containerBackend
+
+    private fun readCustomSuPath(): String? =
+        settingsStore.readFreshSettings().customSuBinaryPath
+
+    fun detectSuBinary(): String? =
+        RootChrootSupport.detectSuBinary(readCustomSuPath())
+
+    fun detectChrootCommand(): List<String>? =
+        RootChrootSupport.detectChrootCommand()
+
+    /**
+     * Returns the backend actually usable right now. If [ContainerBackendMode.ROOT_CHROOT] is
+     * selected and both `su` and `chroot` exist, uses `ROOT_CHROOT`; otherwise falls back to `BXROOT`.
+     */
+    fun effectiveBackendMode(): ContainerBackendMode {
+        if (requestedBackendMode() == ContainerBackendMode.ROOT_CHROOT &&
+            detectSuBinary() != null &&
+            detectChrootCommand() != null
+        ) {
+            return ContainerBackendMode.ROOT_CHROOT
+        }
+        return ContainerBackendMode.BXROOT
+    }
+
     /**
      * Checks whether Node 24's persistent V8 compile cache can be enabled safely.
      * Guards against the `pwritev` zero-byte cache file pitfall documented by DSH Sugar:
@@ -67,15 +104,22 @@ class ContainerLauncher(private val context: Context) {
         add("${bridgeDir.absolutePath}:/run/dshn-bridge")
         if (!extraWorkspaceBind.isNullOrBlank()) {
             val host = File(extraWorkspaceBind)
-            if (host.exists() && host.isDirectory) {
+            if (host.exists() && host.isDirectory && RootChrootSupport.isSafeBindSource(host.absolutePath)) {
                 add("${host.absolutePath}:/mnt/workspace")
             }
         }
     }
 
-    fun isReady(): Boolean = launcher.canExecute() && File(rootfs, "bin/sh").exists()
+    fun isReady(mode: ContainerBackendMode = effectiveBackendMode()): Boolean {
+        val hasShell = File(rootfs, "bin/sh").exists()
+        if (!hasShell) return false
+        return when (mode) {
+            ContainerBackendMode.BXROOT -> launcher.canExecute()
+            ContainerBackendMode.ROOT_CHROOT -> detectSuBinary() != null && detectChrootCommand() != null
+        }
+    }
 
-    private fun command(
+    private fun bxrootCommand(
         guestExe: String,
         args: List<String>,
         cwd: String = "/root",
@@ -93,27 +137,33 @@ class ContainerLauncher(private val context: Context) {
         addAll(args)
     }
 
-    private fun environment(
+    private fun guestEnvironment(
+        mode: ContainerBackendMode,
         permissionMode: String = "workspace-write",
         deepseekBaseUrl: String? = null,
         deepseekSearchBaseUrl: String? = null,
         webSearchProvider: String? = null,
         extraEnv: Map<String, String> = emptyMap()
     ): Map<String, String> = buildMap {
-        put("BXROOT_LIB_PATH", File(nativeLibDir, "libbxroot-runtime.so").absolutePath)
-        put("BXROOT_LINKER_PATH", File(nativeLibDir, "libbxroot-ulx.so").absolutePath)
-        put("BXROOT_STUB_LOADER", File(nativeLibDir, "libbxroot-stub-loader.so").absolutePath)
-        put("BXROOT_TMP_DIR", tmpDir.absolutePath)
-        put("BXROOT_L2S_DIR", File(rootfs, ".l2s").absolutePath)
         put("PATH", "/opt/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
         put("HOME", "/root")
+        put("TMPDIR", "/tmp")
         put("TERM", "xterm-256color")
         put("LANG", "en_US.UTF-8")
         put("LC_ALL", "en_US.UTF-8")
         put("DSH_PERMISSION_MODE", permissionMode)
+        put("DSHN_CONTAINER_BACKEND", mode.envValue)
         put("DSHN_SESSION_BRIDGE_SOCK", "/run/dshn-bridge/session-bridge.sock")
         put("DSHN_DEVICE_MCP_SOCK", "/run/dshn-bridge/device-mcp.sock")
         put("DSHN_DNS_BRIDGE_DIR", "/run/dshn-bridge")
+
+        if (mode == ContainerBackendMode.ROOT_CHROOT) {
+            val uid = AndroidProcess.myUid()
+            if (uid >= 10_000) {
+                put("DSHN_APP_UID", uid.toString())
+                put("DSHN_APP_GID", uid.toString())
+            }
+        }
 
         val caBundle = File(rootfs, "etc/ssl/certs/ca-certificates.crt")
         if (caBundle.exists()) {
@@ -137,13 +187,10 @@ class ContainerLauncher(private val context: Context) {
         }
         // Defensive belt-and-suspenders alongside bxroot syscall_guard: avoid libuv io_uring probes on Android.
         put("UV_USE_IO_URING", "0")
-        if (shouldPatchClone3ForSdk(Build.VERSION.SDK_INT)) {
-            put("BXROOT_PATCH_CLONE3", "1")
-        }
         putAll(extraEnv)
 
         // Ensure local loopback targets (e.g. on-device third-party OpenAI servers) always bypass
-        // any inherited proxy environment variables inside bxroot.
+        // any inherited proxy environment variables inside the container.
         val mergedNoProxy = mergeLoopbackNoProxy(this["NO_PROXY"] ?: this["no_proxy"])
         put("NO_PROXY", mergedNoProxy)
         put("no_proxy", mergedNoProxy)
@@ -162,6 +209,63 @@ class ContainerLauncher(private val context: Context) {
         }
     }
 
+    private fun bxrootOnlyEnvironment(): Map<String, String> = buildMap {
+        put("BXROOT_LIB_PATH", File(nativeLibDir, "libbxroot-runtime.so").absolutePath)
+        put("BXROOT_LINKER_PATH", File(nativeLibDir, "libbxroot-ulx.so").absolutePath)
+        put("BXROOT_STUB_LOADER", File(nativeLibDir, "libbxroot-stub-loader.so").absolutePath)
+        put("BXROOT_TMP_DIR", tmpDir.absolutePath)
+        put("BXROOT_L2S_DIR", File(rootfs, ".l2s").absolutePath)
+        if (shouldPatchClone3ForSdk(Build.VERSION.SDK_INT)) {
+            put("BXROOT_PATCH_CLONE3", "1")
+        }
+    }
+
+    private fun buildInvocation(
+        mode: ContainerBackendMode,
+        guestExe: String,
+        args: List<String>,
+        cwd: String,
+        permissionMode: String,
+        extraWorkspaceBind: String?,
+        deepseekBaseUrl: String?,
+        deepseekSearchBaseUrl: String?,
+        webSearchProvider: String?,
+        extraEnv: Map<String, String>
+    ): Pair<List<String>, Map<String, String>> {
+        val guestEnv = guestEnvironment(
+            mode = mode,
+            permissionMode = permissionMode,
+            deepseekBaseUrl = deepseekBaseUrl,
+            deepseekSearchBaseUrl = deepseekSearchBaseUrl,
+            webSearchProvider = webSearchProvider,
+            extraEnv = extraEnv
+        )
+        return when (mode) {
+            ContainerBackendMode.ROOT_CHROOT -> {
+                val su = detectSuBinary()
+                    ?: error("未检测到 su（请确认已安装 Magisk / KernelSU / APatch）")
+                val chrootCmd = detectChrootCommand()
+                    ?: error("未检测到 chroot 命令")
+                val script = RootChrootSupport.buildChrootExecScript(
+                    rootfsPath = rootfs.absolutePath,
+                    bridgeDirPath = bridgeDir.absolutePath,
+                    chrootCommand = chrootCmd,
+                    guestExe = guestExe,
+                    guestArgs = args,
+                    cwd = cwd,
+                    env = guestEnv,
+                    extraWorkspaceBind = extraWorkspaceBind
+                )
+                listOf(su, "-c", script) to emptyMap()
+            }
+            ContainerBackendMode.BXROOT -> {
+                val fullEnv = LinkedHashMap<String, String>(guestEnv)
+                fullEnv.putAll(bxrootOnlyEnvironment())
+                bxrootCommand(guestExe, args, cwd = cwd, extraWorkspaceBind = extraWorkspaceBind) to fullEnv
+            }
+        }
+    }
+
     fun prepareDirectExecSpec(
         guestExe: String,
         vararg args: String,
@@ -171,14 +275,21 @@ class ContainerLauncher(private val context: Context) {
         extraEnv: Map<String, String> = emptyMap()
     ): Pair<List<String>, Map<String, String>> {
         ensureDirs()
-        val cmd = command(guestExe, args.toList(), cwd = cwd, extraWorkspaceBind = extraWorkspaceBind)
-        val mergedEnv = LinkedHashMap<String, String>(System.getenv())
-        mergedEnv.putAll(
-            environment(
-                permissionMode = permissionMode,
-                extraEnv = extraEnv
-            )
+        val mode = effectiveBackendMode()
+        val (cmd, envOverlay) = buildInvocation(
+            mode = mode,
+            guestExe = guestExe,
+            args = args.toList(),
+            cwd = cwd,
+            permissionMode = permissionMode,
+            extraWorkspaceBind = extraWorkspaceBind,
+            deepseekBaseUrl = null,
+            deepseekSearchBaseUrl = null,
+            webSearchProvider = null,
+            extraEnv = extraEnv
         )
+        val mergedEnv = LinkedHashMap<String, String>(System.getenv())
+        mergedEnv.putAll(envOverlay)
         return cmd to mergedEnv
     }
 
@@ -191,22 +302,29 @@ class ContainerLauncher(private val context: Context) {
         deepseekBaseUrl: String? = null,
         deepseekSearchBaseUrl: String? = null,
         webSearchProvider: String? = null,
-        extraEnv: Map<String, String> = emptyMap()
+        extraEnv: Map<String, String> = emptyMap(),
+        backendOverride: ContainerBackendMode? = null
     ): Process {
         ensureDirs()
-        val cmd = command(guestExe, args.toList(), cwd = cwd, extraWorkspaceBind = extraWorkspaceBind)
-        val pb = ProcessBuilder(cmd)
-        pb.environment().putAll(
-            environment(
-                permissionMode = permissionMode,
-                deepseekBaseUrl = deepseekBaseUrl,
-                deepseekSearchBaseUrl = deepseekSearchBaseUrl,
-                webSearchProvider = webSearchProvider,
-                extraEnv = extraEnv
-            )
+        val mode = backendOverride ?: effectiveBackendMode()
+        val (cmd, envOverlay) = buildInvocation(
+            mode = mode,
+            guestExe = guestExe,
+            args = args.toList(),
+            cwd = cwd,
+            permissionMode = permissionMode,
+            extraWorkspaceBind = extraWorkspaceBind,
+            deepseekBaseUrl = deepseekBaseUrl,
+            deepseekSearchBaseUrl = deepseekSearchBaseUrl,
+            webSearchProvider = webSearchProvider,
+            extraEnv = extraEnv
         )
+        val pb = ProcessBuilder(cmd)
+        if (envOverlay.isNotEmpty()) {
+            pb.environment().putAll(envOverlay)
+        }
         pb.redirectErrorStream(false)
-        Log.i(TAG, "launch: $guestExe ${args.joinToString(" ")}")
+        Log.i(TAG, "launch [$mode]: $guestExe ${args.joinToString(" ")}")
         return pb.start()
     }
 
@@ -218,6 +336,76 @@ class ContainerLauncher(private val context: Context) {
         extraEnv: Map<String, String> = emptyMap()
     ): Result {
         val proc = start(guestExe, *args, permissionMode = permissionMode, extraEnv = extraEnv)
+        return captureProcess(proc, timeoutSec)
+    }
+
+    /** Explicitly tests whether `su` + `chroot` works right now and reports uid/seccomp/node status. */
+    fun verifyRootChroot(timeoutSec: Long = 15): RootChrootSupport.ChrootProbeResult {
+        ensureDirs()
+        val su = detectSuBinary()
+            ?: return RootChrootSupport.ChrootProbeResult(
+                ok = false,
+                error = "未检测到 su（请确认已安装 Magisk / KernelSU / APatch）"
+            )
+        val chrootCmd = detectChrootCommand()
+            ?: return RootChrootSupport.ChrootProbeResult(
+                ok = false,
+                suBinary = su,
+                error = "未检测到 chroot 命令（需要 toybox 或 busybox）"
+            )
+        if (!File(rootfs, "bin/sh").exists()) {
+            return RootChrootSupport.ChrootProbeResult(
+                ok = false,
+                suBinary = su,
+                chrootCommand = chrootCmd,
+                error = "尚未安装 Ubuntu 运行环境，请先安装内置运行环境"
+            )
+        }
+        val script = RootChrootSupport.buildProbeScript(rootfs.absolutePath, bridgeDir.absolutePath, chrootCmd)
+        val res = runCatching {
+            val proc = ProcessBuilder(listOf(su, "-c", script)).redirectErrorStream(false).start()
+            captureProcess(proc, timeoutSec)
+        }.getOrElse { err ->
+            return RootChrootSupport.ChrootProbeResult(
+                ok = false,
+                suBinary = su,
+                chrootCommand = chrootCmd,
+                error = ErrorLocalizer.localize(err.message ?: err.javaClass.simpleName, isZh = true)
+            )
+        }
+        return RootChrootSupport.parseProbeOutput(res.exitCode, res.stdout, res.stderr, su, chrootCmd)
+    }
+
+    fun killChrootProcessQuietly(hostPid: Int) {
+        val su = detectSuBinary() ?: return
+        val script = RootChrootSupport.buildKillRootfsProcessScript(rootfs.absolutePath, hostPid)
+        runCatching {
+            val proc = ProcessBuilder(listOf(su, "-c", script)).redirectErrorStream(false).start()
+            captureProcess(proc, timeoutSec = 5)
+        }
+    }
+
+    fun fixChrootOwnershipQuietly() {
+        val su = detectSuBinary() ?: return
+        val uid = AndroidProcess.myUid()
+        if (uid < 10_000) return
+        val script = RootChrootSupport.buildFixOwnershipScript(rootfs.absolutePath, uid)
+        runCatching {
+            val proc = ProcessBuilder(listOf(su, "-c", script)).redirectErrorStream(false).start()
+            captureProcess(proc, timeoutSec = 5)
+        }
+    }
+
+    fun unmountChrootQuietly() {
+        val su = detectSuBinary() ?: return
+        val script = RootChrootSupport.buildUnmountScript(rootfs.absolutePath)
+        runCatching {
+            val proc = ProcessBuilder(listOf(su, "-c", script)).redirectErrorStream(false).start()
+            captureProcess(proc, timeoutSec = 8)
+        }
+    }
+
+    private fun captureProcess(proc: Process, timeoutSec: Long): Result {
         val out = StringBuilder()
         val err = StringBuilder()
         val tOut = Thread { runCatching { proc.inputStream.bufferedReader().forEachLine { out.appendLine(it) } } }

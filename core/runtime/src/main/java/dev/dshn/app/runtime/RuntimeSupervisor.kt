@@ -17,6 +17,7 @@ import dev.dshn.app.acp.PromptBlock
 import dev.dshn.app.acp.SessionUpdate
 import dev.dshn.app.data.AgentProfile
 import dev.dshn.app.data.AgentRuntimeKind
+import dev.dshn.app.data.ContainerBackendMode
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.validateAgentProfile
 import kotlinx.coroutines.CompletableDeferred
@@ -75,7 +76,8 @@ data class RuntimeStatusSnapshot(
     val imagePromptSupported: Boolean = false,
     val activeAgentId: String = AgentProfile.BUILTIN_DSH_ID,
     val activeAgentName: String = AgentProfile.BUILTIN_DSH.name,
-    val supportsSessionBridge: Boolean = true
+    val supportsSessionBridge: Boolean = true,
+    val containerBackend: String = ContainerBackendMode.BXROOT.envValue
 )
 
 interface RuntimeEventSink {
@@ -152,6 +154,7 @@ class RuntimeSupervisor(
     @Volatile private var acpClient: AcpClient? = null
     @Volatile private var bridgePingOk: Boolean = false
     @Volatile private var activeAgent: AgentProfile = AgentProfile.BUILTIN_DSH
+    @Volatile private var activeBackend: ContainerBackendMode = ContainerBackendMode.BXROOT
     @Volatile private var activeSecretValue: String? = null
     private var updateCollectorJob: Job? = null
     private var bridgeEventsJob: Job? = null
@@ -211,14 +214,14 @@ class RuntimeSupervisor(
     suspend fun stop() {
         startStopMutex.withLock {
             stopRequested.set(true)
-            doStopLocked("Stopped by user")
+            doStopLocked("已停止运行")
         }
     }
 
     suspend fun restart() {
         startStopMutex.withLock {
             stopRequested.set(true)
-            doStopLocked("Restarting runtime...")
+            doStopLocked("正在重启运行环境…")
             stopRequested.set(false)
             crashRestartCount.set(0)
             restartTimestamps.clear()
@@ -227,22 +230,31 @@ class RuntimeSupervisor(
     }
 
     private suspend fun doStartLocked() {
-        updateState(RuntimeLifecycleState.STARTING, "Preparing container & runtime assets...")
+        updateState(RuntimeLifecycleState.STARTING, "正在准备容器与运行环境…")
         appendLog("[supervisor] Starting runtime...")
 
         if (!acquireSingleWriterLock()) {
-            updateState(RuntimeLifecycleState.ERROR, "Failed to acquire single-writer runtime lock")
+            updateState(RuntimeLifecycleState.ERROR, "运行环境锁已被占用，请稍后重试或停止后重启运行环境")
             return
         }
         cleanupOrphanPid()
 
         val manifest = runCatching { envManager.ensureRuntimeAssets() }.getOrElse {
-            updateState(RuntimeLifecycleState.ERROR, "Asset staging failed: ${it.message}")
+            updateState(RuntimeLifecycleState.ERROR, ErrorLocalizer.localize("Asset staging failed: ${it.message}", isZh = true))
             return
         }
-        if (!manifest.rootfsReady || !launcher.isReady()) {
-            updateState(RuntimeLifecycleState.ERROR, "Container rootfs or bxroot binary missing")
+        val requestedBackend = launcher.requestedBackendMode()
+        val chosenBackend = launcher.effectiveBackendMode()
+        activeBackend = chosenBackend
+        if (requestedBackend == ContainerBackendMode.ROOT_CHROOT && chosenBackend != ContainerBackendMode.ROOT_CHROOT) {
+            appendLog("[supervisor] Root chroot requested but su/chroot unavailable; falling back to bxroot")
+        }
+        if (!manifest.rootfsReady || !launcher.isReady(chosenBackend)) {
+            updateState(RuntimeLifecycleState.ERROR, "运行环境文件不完整（rootfs 或容器运行时缺失），请前往「设置 → 运行环境」点击修复")
             return
+        }
+        if (chosenBackend == ContainerBackendMode.ROOT_CHROOT) {
+            appendLog("[supervisor] Using real Root chroot backend (su=${launcher.detectSuBinary()})")
         }
         dnsBridge.start()
         dnsBridge.syncNetworkConfig(bumpGeneration = true)
@@ -303,10 +315,14 @@ class RuntimeSupervisor(
                 deepseekBaseUrl = settings.deepseekBaseUrl,
                 deepseekSearchBaseUrl = settings.deepseekSearchBaseUrl,
                 webSearchProvider = settings.webSearchProvider,
-                extraEnv = launchEnv
+                extraEnv = launchEnv,
+                backendOverride = chosenBackend
             )
         } catch (t: Throwable) {
-            updateState(RuntimeLifecycleState.ERROR, "Failed to spawn agent '${selectedAgent.name}': ${t.message}")
+            updateState(
+                RuntimeLifecycleState.ERROR,
+                "启动智能体「${selectedAgent.name}」失败：${ErrorLocalizer.localize(t.message.orEmpty(), isZh = true)}"
+            )
             return
         }
         process = proc
@@ -362,36 +378,38 @@ class RuntimeSupervisor(
         updateCollectorJob = null
 
         try {
-            updateState(RuntimeLifecycleState.STARTING, "Waiting for ACP initialize handshake...")
+            updateState(RuntimeLifecycleState.STARTING, "正在等待 ACP 初始化握手…")
             val init = client.initialize(timeoutMs = 60_000)
             val caps = client.agentCapabilities
             // agentInfo.version is a label hard-coded in DSH's dsh-acp ("0.0.1" in 0.2.3-alpha.3), not the DSH
             // or protocol version; log the negotiated protocol and the installed DSH instead so it isn't misread.
             val agentName = runCatching { init["agentInfo"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
             val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
-            appendLog("[acp] initialize ok: profile=${selectedAgent.name} agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp}, bridge=$isBuiltinDsh)")
+            appendLog("[acp] initialize ok: profile=${selectedAgent.name} backend=${activeBackend.envValue} agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp}, bridge=$isBuiltinDsh)")
         } catch (t: Throwable) {
             val exitCode = waitBrieflyForExitCode(proc)
             val detailMsg = formatInitFailure(t.message, exitCode)
+            val localizedInit = ErrorLocalizer.localize(detailMsg, isZh = true)
             appendLog("[acp] initialize failed: $detailMsg")
-            doStopLocked("ACP initialize failed: $detailMsg")
-            updateState(RuntimeLifecycleState.ERROR, "ACP initialize failed: $detailMsg")
+            doStopLocked("ACP 初始化失败：$localizedInit")
+            updateState(RuntimeLifecycleState.ERROR, "ACP 初始化失败：$localizedInit")
             return
         }
 
         if (isBuiltinDsh) {
             bridgeClient.startEventSubscription()
             bridgePingOk = waitForBridgePing(timeoutMs = 15_000)
+            val backendTag = if (activeBackend == ContainerBackendMode.ROOT_CHROOT) "Root chroot" else "bxroot"
             if (!bridgePingOk) {
                 appendLog("[bridge] session-bridge.sock did not respond immediately; continuing in degraded mode")
-                updateState(RuntimeLifecycleState.DEGRADED, "ACP ready; session bridge UDS unavailable")
+                updateState(RuntimeLifecycleState.DEGRADED, "ACP 已就绪（$backendTag），会话桥暂不可用")
             } else {
                 appendLog("[bridge] session-bridge.sock healthy")
-                updateState(RuntimeLifecycleState.HEALTHY, "DSH ACP ready (dsh ${manifest.dshVersion})")
+                updateState(RuntimeLifecycleState.HEALTHY, "DSH 已就绪（dsh ${manifest.dshVersion} · $backendTag）")
             }
         } else {
             bridgePingOk = false
-            updateState(RuntimeLifecycleState.HEALTHY, "${selectedAgent.name} ACP ready")
+            updateState(RuntimeLifecycleState.HEALTHY, "${selectedAgent.name} ACP 已就绪")
         }
         startWatchdog()
     }
@@ -488,7 +506,10 @@ class RuntimeSupervisor(
 
                 val settings = settingsStore.current()
                 if (!settings.autoRestartRuntime) {
-                    updateState(RuntimeLifecycleState.ERROR, "Runtime crashed ($reason)")
+                    updateState(
+                        RuntimeLifecycleState.ERROR,
+                        "运行环境异常退出：${ErrorLocalizer.localize(reason, isZh = true)}"
+                    )
                     restartScheduled.set(false)
                     return@withLock
                 }
@@ -500,7 +521,7 @@ class RuntimeSupervisor(
                 if (restartTimestamps.size >= MAX_CRASHES_PER_MINUTE) {
                     updateState(
                         RuntimeLifecycleState.ERROR,
-                        "Crash loop detected (>=$MAX_CRASHES_PER_MINUTE crashes in 60s): $reason"
+                        "运行环境 60 秒内连续崩溃（≥$MAX_CRASHES_PER_MINUTE 次），已停止自动重启：${ErrorLocalizer.localize(reason, isZh = true)}"
                     )
                     restartScheduled.set(false)
                     return@withLock
@@ -508,7 +529,10 @@ class RuntimeSupervisor(
                 restartTimestamps.addLast(now)
                 val count = crashRestartCount.incrementAndGet()
                 val backoffMs = (1_000L shl (count - 1).coerceAtMost(3)).coerceAtMost(8_000L)
-                updateState(RuntimeLifecycleState.STARTING, "Restarting (#$count) after crash: $reason")
+                updateState(
+                    RuntimeLifecycleState.STARTING,
+                    "运行环境退出，正在进行第 $count 次自动重启…"
+                )
                 delay(backoffMs)
                 if (!stopRequested.get()) {
                     doStartLocked()
@@ -540,11 +564,17 @@ class RuntimeSupervisor(
         process = null
         val client = acpClient
         acpClient = null
+        val wasChroot = activeBackend == ContainerBackendMode.ROOT_CHROOT
         // Terminate child process tree FIRST so stdout pipe hits EOF immediately and never blocks close().
         if (p != null) {
             val hostPid = extractHostPid(p)?.toInt()
             if (hostPid != null && hostPid > 0) {
+                if (wasChroot) {
+                    launcher.killChrootProcessQuietly(hostPid)
+                }
                 killProcessTree(hostPid)
+            } else if (wasChroot) {
+                launcher.killChrootProcessQuietly(-1)
             }
             runCatching { p.destroy() }
             if (p.isAlive) runCatching { p.destroyForcibly() }
@@ -553,6 +583,9 @@ class RuntimeSupervisor(
             runCatching { p.errorStream.close() }
         }
         runCatching { client?.close() }
+        if (wasChroot) {
+            launcher.fixChrootOwnershipQuietly()
+        }
         if (pidFile.exists()) runCatching { pidFile.delete() }
     }
 
@@ -968,7 +1001,8 @@ class RuntimeSupervisor(
             imagePromptSupported = acpClient?.agentCapabilities?.imagePrompt == true,
             activeAgentId = agent.id,
             activeAgentName = agent.name,
-            supportsSessionBridge = agent.hasSessionBridge
+            supportsSessionBridge = agent.hasSessionBridge,
+            containerBackend = activeBackend.envValue
         )
         return json.encodeToString(snapshot)
     }

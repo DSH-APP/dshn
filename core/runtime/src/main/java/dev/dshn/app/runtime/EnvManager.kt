@@ -122,7 +122,8 @@ class EnvManager(
     private val assetApkSliceOpener: ((String) -> Triple<String, Long, Long>?)? = null,
     private val nativeLibDir: File? = null,
     private val apkFingerprintProvider: () -> String = { "" },
-    private val networkDnsSnapshotProvider: () -> NetworkDnsSnapshot = { NetworkDnsSnapshot() }
+    private val networkDnsSnapshotProvider: () -> NetworkDnsSnapshot = { NetworkDnsSnapshot() },
+    private val beforeRootfsReplace: (() -> Unit)? = null
 ) {
     constructor(context: Context, launcher: ContainerLauncher = ContainerLauncher(context)) : this(
         filesDir = context.filesDir,
@@ -149,7 +150,11 @@ class EnvManager(
                 ""
             }
         },
-        networkDnsSnapshotProvider = { ContainerDnsBridge.readAndroidNetworkDnsSnapshot(context) }
+        networkDnsSnapshotProvider = { ContainerDnsBridge.readAndroidNetworkDnsSnapshot(context) },
+        beforeRootfsReplace = {
+            launcher.unmountChrootQuietly()
+            launcher.fixChrootOwnershipQuietly()
+        }
     )
 
     private fun openAssetStream(assetPath: String): InputStream? {
@@ -366,6 +371,9 @@ class EnvManager(
                     }
                 }
             }
+
+            // Ensure any active chroot bind mounts are cleanly detached before swapping rootfs.
+            beforeRootfsReplace?.invoke()
 
             // Atomic directory swap with rollback if moving staging into place fails
             val backupOld = File(linuxParent, "ubuntu.old-${System.currentTimeMillis()}")

@@ -208,6 +208,7 @@ class AppContainer(application: Application) {
     val envDiagnosticsViewModelFactory: ViewModelProvider.Factory by lazy {
         EnvironmentDiagnosticsViewModel.Factory(
             settingsStore = settingsStore,
+            containerLauncher = containerLauncher,
             envManager = envManager,
             environmentCoordinator = environmentCoordinator,
             runtimeSessionCoordinator = runtimeSessionCoordinator,

@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.dshn.app.runtime.ErrorLocalizer
 import dev.dshn.app.runtime.GitPluginImporter
 import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginBundleInfo
@@ -1005,7 +1006,10 @@ private fun PluginBundleRow(
         }
         if (actionableError != null) {
             Text(
-                text = tr("提示：$actionableError", "Note: $actionableError"),
+                text = tr(
+                    "提示：${ErrorLocalizer.localize(actionableError, isZh = true)}",
+                    "Note: ${ErrorLocalizer.localize(actionableError, isZh = false)}"
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error
             )

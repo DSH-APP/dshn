@@ -1749,6 +1749,13 @@ export function apply(ctx) {
   });
 
   server.listen(sockPath, () => {
+    const appUid = Number(process.env.DSHN_APP_UID);
+    const appGid = Number(process.env.DSHN_APP_GID || process.env.DSHN_APP_UID);
+    if (Number.isInteger(appUid) && appUid > 0 && Number.isInteger(appGid) && appGid > 0) {
+      try {
+        fs.chownSync(sockPath, appUid, appGid);
+      } catch {}
+    }
     try {
       fs.chmodSync(sockPath, 0o600);
     } catch {}
