@@ -8,18 +8,28 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -38,6 +48,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,9 +73,12 @@ import dev.dshn.app.runtime.LocalPluginImporter
 import dev.dshn.app.runtime.PluginBundleInfo
 import dev.dshn.app.runtime.RuntimeLifecycleState
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnRadius
 import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.DshnSpace
 import dev.dshn.core.ui.InfoBanner
+import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.LocalHtmlViewerLauncher
 import dev.dshn.core.ui.PillTone
 import dev.dshn.core.ui.SecondaryScaffold
 import dev.dshn.core.ui.SettingsDivider
@@ -226,7 +241,7 @@ fun PluginsScreen(
                 .fillMaxSize()
                 .padding(inner),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.Top
         ) {
             if (!runtimeUsable) {
                 item(key = "banner_runtime") {
@@ -238,6 +253,7 @@ fun PluginsScreen(
                         progress = runtime.state == RuntimeLifecycleState.STARTING,
                         onAction = { vm.startRuntimeAndAttach() }
                     )
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
@@ -250,6 +266,7 @@ fun PluginsScreen(
                         actionLabel = tr("立即重启", "Restart"),
                         onAction = { vm.restartRuntime() }
                     )
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
@@ -266,6 +283,7 @@ fun PluginsScreen(
                         actionLabel = if (installingPnpm) null else tr("预装 pnpm", "Install pnpm"),
                         onAction = { vm.installPnpm() }
                     )
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
@@ -277,6 +295,7 @@ fun PluginsScreen(
                         actionLabel = if (runtimeUsable) tr("重试", "Retry") else null,
                         onAction = { vm.refreshPlugins() }
                     )
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
@@ -381,137 +400,96 @@ fun PluginsScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
             if (runtimeUsable && loading && snapshot == null) {
                 item(key = "loading_plugins") {
                     DshnSessionSkeletonList(count = 4, modifier = Modifier.padding(vertical = 4.dp))
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
             // 1. User-installed external bundles
             if (installedExternal.isNotEmpty()) {
-                item(key = "group_external") {
-                    PluginBundleCardGroup(
-                        title = tr("已安装插件 (${installedExternal.size})", "Installed (${installedExternal.size})"),
-                        bundles = installedExternal,
-                        busyPredicate = { busyName == it.name },
-                        anyBusy = busyName != null,
-                        onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
-                        onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
-                        onRequestRemove = { bundle -> pendingRemove = bundle }
-                    )
-                }
+                pluginBundleLazySection(
+                    sectionKey = "external",
+                    titleZh = "已安装插件 (${installedExternal.size})",
+                    titleEn = "Installed (${installedExternal.size})",
+                    bundles = installedExternal,
+                    busyPredicate = { busyName == it.name },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
+                    onRequestRemove = { bundle -> pendingRemove = bundle }
+                )
             }
 
             // 2. Shipped official optional bundles
             if (shippedOptional.isNotEmpty()) {
-                item(key = "group_shipped_optional") {
-                    PluginBundleCardGroup(
-                        title = tr("内置可选插件 (${shippedOptional.size})", "Built-in optional (${shippedOptional.size})"),
-                        footer = tr("已随安装包内置，免下载，开关后重启生效。", "Bundled offline; toggle and restart runtime to apply."),
-                        bundles = shippedOptional,
-                        busyPredicate = { busyName == it.name },
-                        anyBusy = busyName != null,
-                        onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
-                        onInstall = { bundle -> vm.installPlugin(bundle.name) },
-                        onRequestRemove = null
-                    )
-                }
+                pluginBundleLazySection(
+                    sectionKey = "shipped_optional",
+                    titleZh = "内置可选插件 (${shippedOptional.size})",
+                    titleEn = "Built-in optional (${shippedOptional.size})",
+                    footerZh = "已随安装包内置，免下载，开关后重启生效。",
+                    footerEn = "Bundled offline; toggle and restart runtime to apply.",
+                    bundles = shippedOptional,
+                    busyPredicate = { busyName == it.name },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> vm.installPlugin(bundle.name) },
+                    onRequestRemove = null
+                )
             }
 
             // 3. Official on-demand bundles — collapsed by default so 20+ uninstalled catalog packages don't drown active plugins
             if (officialOnDemand.isNotEmpty()) {
-                item(key = "group_on_demand") {
-                    SettingsGroup(
-                        title = tr("官方扩展目录", "Official catalog"),
-                        footer = if (showOnDemandBundles) {
-                            tr("点击「安装」将在容器内通过 pnpm 按需下载并接入当前 profile。", "Tap Install to download on demand via pnpm inside the container.")
-                        } else null
-                    ) {
-                        SettingsRow(
-                            title = tr("官方按需插件", "Official on-demand plugins"),
-                            icon = Icons.Rounded.Download,
-                            value = tr("${officialOnDemand.size} 项可安装", "${officialOnDemand.size} available"),
-                            showChevron = false,
-                            trailing = {
-                                Icon(
-                                    if (showOnDemandBundles) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.outline
-                                )
-                            },
-                            onClick = { showOnDemandBundles = !showOnDemandBundles }
-                        )
-                        AnimatedVisibility(
-                            visible = showOnDemandBundles,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column {
-                                officialOnDemand.forEach { bundle ->
-                                    SettingsDivider(indent = 14.dp)
-                                    PluginBundleRow(
-                                        bundle = bundle,
-                                        busy = busyName == bundle.name || busyName == "__install__",
-                                        anyBusy = busyName != null,
-                                        onToggle = { enabled -> vm.setPluginEnabled(bundle.name, enabled) },
-                                        onInstall = { pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
-                                        onRequestRemove = null
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                collapsiblePluginBundleLazySection(
+                    sectionKey = "on_demand",
+                    groupTitleZh = "官方扩展目录",
+                    groupTitleEn = "Official catalog",
+                    rowTitleZh = "官方按需插件",
+                    rowTitleEn = "Official on-demand plugins",
+                    rowIcon = Icons.Rounded.Download,
+                    rowValueZh = "${officialOnDemand.size} 项可安装",
+                    rowValueEn = "${officialOnDemand.size} available",
+                    expanded = showOnDemandBundles,
+                    onToggleExpanded = { showOnDemandBundles = !showOnDemandBundles },
+                    footerZh = if (showOnDemandBundles) "点击「安装」将在容器内通过 pnpm 按需下载并接入当前 profile。" else null,
+                    footerEn = if (showOnDemandBundles) "Tap Install to download on demand via pnpm inside the container." else null,
+                    bundles = officialOnDemand,
+                    busyPredicate = { busyName == it.name || busyName == "__install__" },
+                    anyBusy = busyName != null,
+                    onToggle = { bundle, enabled -> vm.setPluginEnabled(bundle.name, enabled) },
+                    onInstall = { bundle -> pendingInstall = PendingPluginInstall.OnDemandBundle(bundle) },
+                    onRequestRemove = null
+                )
             }
 
             // 4. Core protected bundles — collapsed into a single calm disclosure row by default!
             if (coreBuiltIn.isNotEmpty()) {
-                item(key = "group_core") {
-                    SettingsGroup(
-                        title = tr("底层组件", "System bundles"),
-                        footer = if (showCoreBundles) {
-                            tr("核心组件维持 ACP 与基础工具运行，受保护不可停用。", "Core bundles power ACP and base tools and cannot be disabled.")
-                        } else null
-                    ) {
-                        SettingsRow(
-                            title = tr("核心内置组件", "Core built-in bundles"),
-                            icon = Icons.Rounded.Shield,
-                            value = tr("${coreBuiltIn.size} 项运行中", "${coreBuiltIn.size} active"),
-                            showChevron = false,
-                            trailing = {
-                                Icon(
-                                    if (showCoreBundles) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.outline
-                                )
-                            },
-                            onClick = { showCoreBundles = !showCoreBundles }
-                        )
-                        AnimatedVisibility(
-                            visible = showCoreBundles,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
-                        ) {
-                            Column {
-                                coreBuiltIn.forEach { bundle ->
-                                    SettingsDivider(indent = 14.dp)
-                                    PluginBundleRow(
-                                        bundle = bundle,
-                                        busy = false,
-                                        anyBusy = busyName != null,
-                                        onToggle = {},
-                                        onInstall = {},
-                                        onRequestRemove = null,
-                                        compact = true
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                collapsiblePluginBundleLazySection(
+                    sectionKey = "core",
+                    groupTitleZh = "底层组件",
+                    groupTitleEn = "System bundles",
+                    rowTitleZh = "核心内置组件",
+                    rowTitleEn = "Core built-in bundles",
+                    rowIcon = Icons.Rounded.Shield,
+                    rowValueZh = "${coreBuiltIn.size} 项运行中",
+                    rowValueEn = "${coreBuiltIn.size} active",
+                    expanded = showCoreBundles,
+                    onToggleExpanded = { showCoreBundles = !showCoreBundles },
+                    footerZh = if (showCoreBundles) "核心组件维持 ACP 与基础工具运行，受保护不可停用。" else null,
+                    footerEn = if (showCoreBundles) "Core bundles power ACP and base tools and cannot be disabled." else null,
+                    bundles = coreBuiltIn,
+                    busyPredicate = { false },
+                    anyBusy = busyName != null,
+                    onToggle = { _, _ -> },
+                    onInstall = { _ -> },
+                    onRequestRemove = null,
+                    compact = true
+                )
             }
         }
     }
@@ -618,29 +596,176 @@ fun PluginsScreen(
     }
 }
 
-@Composable
-private fun PluginBundleCardGroup(
-    title: String,
+private fun LazyListScope.pluginBundleLazySection(
+    sectionKey: String,
+    titleZh: String,
+    titleEn: String,
     bundles: List<PluginBundleInfo>,
     busyPredicate: (PluginBundleInfo) -> Boolean,
     anyBusy: Boolean,
     onToggle: (PluginBundleInfo, Boolean) -> Unit,
     onInstall: (PluginBundleInfo) -> Unit,
     onRequestRemove: ((PluginBundleInfo) -> Unit)?,
-    footer: String? = null
+    footerZh: String? = null,
+    footerEn: String? = null,
+    compact: Boolean = false
 ) {
-    SettingsGroup(title = title, footer = footer) {
-        bundles.forEachIndexed { idx, bundle ->
-            if (idx > 0) SettingsDivider(indent = 14.dp)
-            PluginBundleRow(
-                bundle = bundle,
-                busy = busyPredicate(bundle),
-                anyBusy = anyBusy,
-                onToggle = { onToggle(bundle, it) },
-                onInstall = { onInstall(bundle) },
-                onRequestRemove = onRequestRemove?.let { cb -> { cb(bundle) } }
+    item(key = "${sectionKey}_header") {
+        Text(
+            text = tr(titleZh, titleEn),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+        )
+    }
+    itemsIndexed(
+        items = bundles,
+        key = { _, bundle -> "${sectionKey}_${bundle.name}" }
+    ) { idx, bundle ->
+        val semantic = LocalDshnColors.current
+        val isFirst = idx == 0
+        val isLast = idx == bundles.lastIndex
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = if (isFirst) 20.dp else 0.dp,
+                topEnd = if (isFirst) 20.dp else 0.dp,
+                bottomStart = if (isLast) 20.dp else 0.dp,
+                bottomEnd = if (isLast) 20.dp else 0.dp
+            ),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                if (idx > 0) SettingsDivider(indent = 14.dp)
+                PluginBundleRow(
+                    bundle = bundle,
+                    busy = busyPredicate(bundle),
+                    anyBusy = anyBusy,
+                    onToggle = { onToggle(bundle, it) },
+                    onInstall = { onInstall(bundle) },
+                    onRequestRemove = onRequestRemove?.let { cb -> { cb(bundle) } },
+                    compact = compact
+                )
+            }
+        }
+    }
+    item(key = "${sectionKey}_footer") {
+        if (!footerZh.isNullOrBlank() && !footerEn.isNullOrBlank()) {
+            Text(
+                text = tr(footerZh, footerEn),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)
             )
         }
+        Spacer(Modifier.height(18.dp))
+    }
+}
+
+private fun LazyListScope.collapsiblePluginBundleLazySection(
+    sectionKey: String,
+    groupTitleZh: String,
+    groupTitleEn: String,
+    rowTitleZh: String,
+    rowTitleEn: String,
+    rowIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    rowValueZh: String,
+    rowValueEn: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    footerZh: String?,
+    footerEn: String?,
+    bundles: List<PluginBundleInfo>,
+    busyPredicate: (PluginBundleInfo) -> Boolean,
+    anyBusy: Boolean,
+    onToggle: (PluginBundleInfo, Boolean) -> Unit,
+    onInstall: (PluginBundleInfo) -> Unit,
+    onRequestRemove: ((PluginBundleInfo) -> Unit)?,
+    compact: Boolean = false
+) {
+    item(key = "${sectionKey}_header") {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = tr(groupTitleZh, groupTitleEn),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+            val semantic = LocalDshnColors.current
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = DshnRadius.L,
+                    topEnd = DshnRadius.L,
+                    bottomStart = if (expanded) 0.dp else DshnRadius.L,
+                    bottomEnd = if (expanded) 0.dp else DshnRadius.L
+                ),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, semantic.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SettingsRow(
+                    title = tr(rowTitleZh, rowTitleEn),
+                    icon = rowIcon,
+                    value = tr(rowValueZh, rowValueEn),
+                    showChevron = false,
+                    trailing = {
+                        Icon(
+                            if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.outline
+                        )
+                    },
+                    onClick = onToggleExpanded
+                )
+            }
+        }
+    }
+    if (expanded) {
+        itemsIndexed(
+            items = bundles,
+            key = { _, bundle -> "${sectionKey}_${bundle.name}" }
+        ) { idx, bundle ->
+            val semantic = LocalDshnColors.current
+            val isLast = idx == bundles.lastIndex
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 0.dp,
+                    topEnd = 0.dp,
+                    bottomStart = if (isLast) DshnRadius.L else 0.dp,
+                    bottomEnd = if (isLast) DshnRadius.L else 0.dp
+                ),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, semantic.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    SettingsDivider(indent = 14.dp)
+                    PluginBundleRow(
+                        bundle = bundle,
+                        busy = busyPredicate(bundle),
+                        anyBusy = anyBusy,
+                        onToggle = { onToggle(bundle, it) },
+                        onInstall = { onInstall(bundle) },
+                        onRequestRemove = onRequestRemove?.let { cb -> { cb(bundle) } },
+                        compact = compact
+                    )
+                }
+            }
+        }
+    }
+    item(key = "${sectionKey}_footer") {
+        if (!footerZh.isNullOrBlank() && !footerEn.isNullOrBlank()) {
+            Text(
+                text = tr(footerZh, footerEn),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)
+            )
+        }
+        Spacer(Modifier.height(18.dp))
     }
 }
 
@@ -663,7 +788,10 @@ private fun GitPluginImportDialog(
         shape = DshnShape.XL,
         title = { Text(tr("从 Git 仓库导入插件", "Import plugin from Git")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 DshnTextField(
                     value = url,
                     onValueChange = { url = it },
@@ -686,7 +814,8 @@ private fun GitPluginImportDialog(
                     onValueChange = { subdir = it },
                     label = tr("子目录（Monorepo 选填）", "Subdirectory (optional)"),
                     placeholder = "packages/my-plugin",
-                    monospace = true
+                    monospace = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)
                 )
                 DshnSecretField(
                     value = token,
@@ -712,6 +841,7 @@ private fun GitPluginImportDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PluginBundleRow(
     bundle: PluginBundleInfo,
@@ -722,6 +852,7 @@ private fun PluginBundleRow(
     onRequestRemove: (() -> Unit)?,
     compact: Boolean = false
 ) {
+    val htmlViewer = LocalHtmlViewerLauncher.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -825,8 +956,52 @@ private fun PluginBundleRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        val launchablePanels = bundle.uiPanels.filter { !it.entryPath.isNullOrBlank() }
+        if (!compact && bundle.enabled && launchablePanels.isNotEmpty() && htmlViewer != null) {
+            FlowRow(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (panel in launchablePanels) {
+                    val entryPath = panel.entryPath ?: continue
+                    Surface(
+                        onClick = {
+                            htmlViewer.openLocalHtml(
+                                containerPath = entryPath,
+                                title = panel.title,
+                                bundleName = bundle.name,
+                                panelId = panel.id,
+                                allowNetwork = panel.allowNetwork
+                            )
+                        },
+                        shape = DshnShape.S,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Code,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("打开面板 · ${panel.title}", "Open panel · ${panel.title}"),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
         val actionableError = bundle.errorMessage?.takeIf { msg ->
-            msg.isNotBlank() && !bundle.isOnDemandMissing && !(!bundle.enabled && msg == "operation-error")
+            msg.isNotBlank() && !bundle.isOnDemandMissing
         }
         if (actionableError != null) {
             Text(

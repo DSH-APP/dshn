@@ -3,9 +3,9 @@
 **English** | [简体中文](README.zh.md)
 
 > **Run the full DeepSeek Harness (`@deepseek-ai/dsh`) coding & chat agent natively on Android.**  
-> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.6`** (`dev.dshn.app` · bundled **`DSH 0.3.0-rc.1`** + **`pnpm 10.34.9`**)
+> Default branch: `feat/rust-perf-engine` · RC release **`v0.4.0-rc.9`** (`dev.dshn.app` · bundled **`DSH 0.3.0-rc.4`** + **`pnpm 10.34.9`**)
 
-DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh), powered by an AArch64 **Rust native core (`libdshn_core.so`)** and **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)**. Built for **Android 11–17 (`arm64-v8a`)**, it requires **no Root by default, no Termux, and no PC setup** — the APK bundles a complete offline Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim `DSH 0.3.0-rc.1` runtime with **Plan Mode**, **live `DshnTaskRail` todo checklist & `/goal` controls**, **DeepSeek Cloud / Android voice input & read-aloud**, **historical image display**, **60/120Hz motion UI**, and **Android native DNS bridge & live network/VPN sync**, while keeping all functional integrations **outside upstream DSH source** (standard ACP, insert-only `--patch` plugins, and MCP).
+DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh), powered by an AArch64 **Rust native core (`libdshn_core.so`)** and **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)**. Built for **Android 11–17 (`arm64-v8a`)**, it requires **no Root by default, no Termux, and no PC setup** — the APK bundles a complete offline Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim `DSH 0.3.0-rc.4` runtime with **Plan Mode**, **live `DshnTaskRail` todo checklist & `/goal` controls**, **pluggable ACP Agent profiles**, **isolated `:webview` local HTML / plugin UI panel preview**, **DeepSeek Cloud / Android voice input & read-aloud**, **historical image display**, **60/120Hz motion UI**, and **Android native DNS bridge & live network/VPN sync**, while keeping all functional integrations **outside upstream DSH source** (standard ACP, insert-only `--patch` plugins, and MCP).
 
 ---
 
@@ -34,7 +34,7 @@ DSHN is a native Android Material 3 (Jetpack Compose) client for [`@deepseek-ai/
 Launching DSHN for the first time guides you through a 6-step setup flow (progress persists across process death and can be re-opened anytime under **Settings → Run setup again**):
 
 1. **Welcome**: Overview of local container execution and security defaults.
-2. **Offline Runtime**: One-tap Rust streaming extraction & SHA-256 verification of bundled Ubuntu `24.04.5`, Node.js `24.22.3`, `pnpm 10.34.9`, and `DSH 0.2.2-rc.5`.
+2. **Offline Runtime**: One-tap Rust streaming extraction & SHA-256 verification of bundled Ubuntu `24.04.5`, Node.js `24.22.3`, `pnpm 10.34.9`, and `DSH 0.3.0-rc.4`.
 3. **Model Credentials**: Sign in with a **DeepSeek Account**, enter an **Official DeepSeek API Key**, or skip to configure a **Third-Party OpenAI-Compatible Provider**.
 4. **Execution Tier**: Choose container execution policy (`Workspace Write` / `Read Only` / `Full Access (Bash Enabled)`).
 5. **Background Keep-Alive**: Optionally grant notifications and battery optimization exemption for long-running agent turns.
@@ -76,7 +76,7 @@ Manage all three routes under **Settings → Model & API key**:
 
 ### 3. Plugin Manager (with Bundled `pnpm 10.34.9`)
 
-Accessible via Drawer → **Plugins** or **Settings → Plugins**, backed by DSH `0.2.2-rc.5`'s native `pluginManager`:
+Accessible via Drawer → **Plugins** or **Settings → Plugins**, backed by DSH `0.3.0-rc.4`'s native `pluginManager`:
 
 - Toggle all 16 bundled official optional plugin packages offline;
 - Install/remove npm or GitHub plugins, or import local `.tgz` / `.tar.gz` / `.zip` archives via Android SAF (`*/*` picker compatibility for OEM ROMs, streaming `package.json` / `dsh.bundle` pre-validation, ZIP dir/exec permission fixes, Zip-Slip defense, and active-plugin protection during staging cleanup);
@@ -101,7 +101,7 @@ Accessible via **Device bridge & Root**. **All capabilities default OFF.** When 
 | **Info & Observe** | `device_info`, `device_sensors`, `device_screen_tree`, `device_screenshot` | Device metadata, sensors, accessibility tree & screenshots (250 ms observe rate limit) |
 | **Main-Screen Actions** | `device_tap`, `device_swipe`, `device_input`, `device_global_action` | Requires opt-in Accessibility control; per-call confirmation enabled by default |
 | **Background Virtual Display** | `device_virtual_display_open`, `device_virtual_display_action` | Launches privileged `VirtualDisplayAgent` via Root or Wireless ADB (bypassing OEM `overlay_display_devices` blocks on Android 14+–17); 5 resolution presets (`540×960` / `720×1280` / `900×1600` / `1080×1920` / `1280×720` landscape) with live Rust JPEG preview |
-| **ADB / Root Channels** | `device_adb_exec`, `device_root_status`, `device_root_exec` | Wireless ADB discovery/pairing + structured `AdbArgvPolicy`; opt-in `su` (with configurable TTL) + `RootCommandPolicy` |
+| **ADB / Root Channels** | `device_adb_exec`, `device_root_status`, `device_root_exec` | Wireless ADB discovery/pairing + high-risk denylist `AdbArgvPolicy`; opt-in `su` (with configurable TTL) + `RootCommandPolicy` |
 
 Includes an advanced **Device Lab** screen for step-by-step diagnostics, with full `audit.jsonl` logging.
 
@@ -123,12 +123,12 @@ DSHN ships **RC Stable (default branch)** and **Alpha Preview** as two completel
 |---|---|---|
 | **Git Branch** | `feat/rust-perf-engine` | `preview/dsh-0.2.3-alpha.3` |
 | **App Name / `applicationId`** | `DSHN` · `dev.dshn.app` | `DSHN Alpha` · `dev.dshn.app.alpha` |
-| **Version / `versionCode`** | **`0.4.0-rc.5`** / `40005` (`0.4.x`) | **`0.5.0-alpha.2`** / `50002` (`0.5.x`) |
-| **Bundled DSH** | **`0.2.2-rc.5`** | **`0.2.3-alpha.3`** |
+| **Version / `versionCode`** | **`0.4.0-rc.9`** / `40009` (`0.4.x`) | **`0.5.0-alpha.2`** / `50002` (`0.5.x`) |
+| **Bundled DSH** | **`0.3.0-rc.4`** | **`0.2.3-alpha.3`** |
 | **Bundled Toolchain** | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` |
 | **OAuth Scheme / Icon** | `dshn://deepseek-account` · Blue icon | `dshn-alpha://deepseek-account` · Violet gradient icon |
 | **Signing Config** | `rcRelease` (`DSHN_RC_*`) | `alphaRelease` (`DSHN_ALPHA_*`) |
-| **Feature Scope** | Stable RC: **excludes** 0.2.3 voice (`RECORD_AUDIO` absent) and Git plugin importer | Adds DSH 0.2.3 voice (ASR/TTS) and Git plugin importer |
+| **Feature Scope** | Full RC: includes voice (ASR/TTS), Git plugin importer, pluggable ACP Agent profiles & isolated `:webview` HTML viewer | Alpha preview branch |
 
 ---
 
@@ -176,7 +176,7 @@ DSHN splits native Android UI/acceleration and the Ubuntu/Node agent across **tw
 ┌───────── :runtime process (bxroot + Ubuntu 24.04 glibc) ────────┐ ┌─ app_process ─┐
 │  specialUse ForegroundService (lock / 5s watchdog / restarts)   │ │ VirtualDisplay│
 │  ├─ Native ARM64 execution + bxroot LD_PRELOAD path mapping     │ │ DisplayManager│
-│  ├─ Node 24.22.3 + pnpm 10.34.9 + DSH 0.2.2-rc.5 (`acp`)        │ │ ImageReader   │
+│  ├─ Node 24.22.3 + pnpm 10.34.9 + DSH 0.3.0-rc.4 (`acp`)        │ │ ImageReader   │
 │  ├─ dshn-session-bridge.mjs (--patch plugin, zero DSH edits):   │ │ UiAutomation  │
 │  │    sessions, context.inspect, plugins.*, commands, HITL      │ │ InputManager  │
 │  └─ /opt/dshn/dshn-mcp-relay (393 KB static musl, UDS fallback) │ └───────────────┘
@@ -219,7 +219,7 @@ Then run:
 
 ```bash
 ./gradlew :app:assembleRelease
-# Output: app/build/outputs/apk/release/app-release.apk (dev.dshn.app, v0.4.0-rc.1)
+# Output: app/build/outputs/apk/release/app-release.apk (dev.dshn.app, v0.4.0-rc.9)
 ```
 
 > Without `DSHN_RC_*`, `devRelease` automatically falls back to the local debug keystore for CI and keyless builds. The Alpha branch (`preview/dsh-0.2.3-alpha.3`) uses independent `DSHN_ALPHA_*` credentials.

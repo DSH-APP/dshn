@@ -591,8 +591,9 @@ class DeviceBridgeMcpServer(
                 if (!settings.allowAdbBridge) {
                     return blockedResult(tool, "Wireless ADB Bridge toggle is OFF in Settings.")
                 }
-                val rawArgv = runCatching { args["argv"]?.jsonArray }.getOrNull()
-                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                val rawArgv = runCatching {
+                    args["argv"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                }.getOrNull()
                     ?: return textResult("[INVALID_ARGS] argv array of strings is required")
                 when (val policy = AdbArgvPolicy.evaluate(rawArgv)) {
                     is AdbArgvPolicy.PolicyDecision.Blocked -> {

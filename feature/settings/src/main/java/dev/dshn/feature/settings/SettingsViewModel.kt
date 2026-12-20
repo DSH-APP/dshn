@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import dev.dshn.app.bridge.RootAuthManager
 import dev.dshn.app.bridge.RootAuthState
 import dev.dshn.app.data.AcpApprovalPolicy
+import dev.dshn.app.data.AgentProfile
+import dev.dshn.app.data.AgentRuntimeKind
 import dev.dshn.app.data.AppLocaleMode
 import dev.dshn.app.data.AppSettings
 import dev.dshn.app.data.AppThemeMode
@@ -25,6 +27,7 @@ import dev.dshn.app.data.ThirdPartyModelFetcher
 import dev.dshn.app.data.ThirdPartyProviderConfig
 import dev.dshn.app.data.normalizeOpenAiBaseUrl
 import dev.dshn.app.data.sanitizeThirdPartyProviderId
+import dev.dshn.app.data.validateAgentProfile
 import dev.dshn.app.runtime.DeepSeekAccountManager
 import dev.dshn.app.runtime.DeepSeekAccountUiState
 import dev.dshn.app.runtime.EnvInstallProgress
@@ -81,6 +84,7 @@ class SettingsViewModel(
     val hasAnyModelCredential: StateFlow<Boolean> = settingsStore.hasAnyModelCredential
     val deepSeekAccountState: StateFlow<DeepSeekAccountUiState> = deepSeekAccountManager.state
     val thirdPartyKeyMasks: StateFlow<Map<String, String>> = settingsStore.thirdPartyKeyMasks
+    val agentSecretMasks: StateFlow<Map<String, String>> = settingsStore.agentSecretMasks
     val apiKeyMasked: StateFlow<String?> = runtimeSessionCoordinator.apiKeyMasked
     val envManifest: StateFlow<EnvManifest> = environmentCoordinator.envManifest
     val envInstallProgress: StateFlow<EnvInstallProgress> = environmentCoordinator.envInstallProgress
@@ -945,6 +949,52 @@ class SettingsViewModel(
 
     fun copyToClipboard(label: String, text: String) {
         clipboardHelper.copy(label, text)
+    }
+
+    fun selectAgentProfile(profileId: String) {
+        runtimeSessionCoordinator.switchActiveAgent(profileId)
+    }
+
+    fun saveCustomAgentProfile(profile: AgentProfile, newSecret: String?) {
+        val normalized = profile.copy(kind = AgentRuntimeKind.CUSTOM_ACP_STDIO)
+        val err = validateAgentProfile(normalized)
+        if (err != null) {
+            statusBannerBus.showLocalized("Agent 配置无效：$err", "Invalid agent profile: $err")
+            return
+        }
+        settingsStore.update { cur ->
+            val others = cur.customAgentProfiles.filterNot { it.id == normalized.id }
+            cur.copy(customAgentProfiles = others + normalized)
+        }
+        if (!newSecret.isNullOrBlank()) {
+            settingsStore.setAgentSecret(normalized.id, newSecret)
+        }
+        val isCurrent = settingsStore.current().activeAgentProfileId == normalized.id
+        statusBannerBus.showLocalized(
+            if (isCurrent) "已更新 ${normalized.name}，重启运行环境后生效" else "已保存 ${normalized.name}",
+            if (isCurrent) "Updated ${normalized.name}. Restart runtime to apply." else "Saved ${normalized.name}"
+        )
+    }
+
+    fun clearAgentSecret(profileId: String) {
+        settingsStore.removeAgentSecret(profileId)
+        statusBannerBus.showLocalized("已清除 Agent 密钥", "Agent secret cleared")
+    }
+
+    fun deleteCustomAgentProfile(profileId: String) {
+        val wasActive = settingsStore.current().activeAgentProfileId == profileId
+        settingsStore.removeAgentSecret(profileId)
+        settingsStore.update { cur ->
+            cur.copy(
+                customAgentProfiles = cur.customAgentProfiles.filterNot { it.id == profileId },
+                activeAgentProfileId = if (wasActive) AgentProfile.BUILTIN_DSH_ID else cur.activeAgentProfileId
+            )
+        }
+        if (wasActive) {
+            runtimeSessionCoordinator.switchActiveAgent(AgentProfile.BUILTIN_DSH_ID)
+        } else {
+            statusBannerBus.showLocalized("已删除 Agent 配置", "Agent profile removed")
+        }
     }
 
     class Factory(

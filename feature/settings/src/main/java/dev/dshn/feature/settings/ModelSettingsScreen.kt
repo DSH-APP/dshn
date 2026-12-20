@@ -315,9 +315,9 @@ fun ModelSettingsScreen(
                                 onValueChange = { draft = it },
                                 label = null
                             )
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Button(
                                     enabled = draft.isNotBlank() && !savingKey,
@@ -354,7 +354,6 @@ fun ModelSettingsScreen(
                                         modifier = Modifier.testTag("settings_clear_api_key_button")
                                     ) { Text(tr("清除", "Clear")) }
                                 }
-                                Spacer(Modifier.weight(1f))
                                 TextButton(onClick = { openUrl(ctx, DEEPSEEK_API_KEYS_URL) }) {
                                     Text(tr("获取 Key", "Get key"), style = MaterialTheme.typography.labelMedium)
                                     Spacer(Modifier.width(3.dp))

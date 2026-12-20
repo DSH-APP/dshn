@@ -267,7 +267,7 @@ internal fun SessionDrawer(
                         val clearInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(40.dp)
                                 .clip(DshnShape.Full)
                                 .pressFeedback(clearInteraction, DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
                                 .clickable(interactionSource = clearInteraction, indication = null) { query = "" }

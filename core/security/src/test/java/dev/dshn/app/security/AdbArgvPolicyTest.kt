@@ -117,7 +117,25 @@ class AdbArgvPolicyTest {
             listOf("sh", "-c", "$(echo reboot)"),
             listOf("sh", "-c", "`reboot`"),
             listOf("sh", "-c", "echo cmVib290 | base64 -d | sh"),
-            listOf("getprop", "ro.build.id\u0000id")
+            listOf("getprop", "ro.build.id\u0000id"),
+            // P1 fixes: input redirection shift, framework self-lockout, destructive CLIs, run-as, pkill -f
+            listOf("sh", "-c", "< /etc/hosts reboot"),
+            listOf("settings", "put", "--user", "0", "global", "adb_enabled", "0"),
+            listOf("settings", "put", "global", "adb_enabled", "false"),
+            listOf("settings", "reset", "global", "adb_enabled"),
+            listOf("settings", "put", "secure", "enabled_accessibility_services", ""),
+            listOf("content", "delete", "--uri", "content://settings/global", "--where", "name='adb_enabled'"),
+            listOf("content", "update", "--uri", "content://settings/global", "--bind", "value:i:0", "--where", "name='adb_enabled'"),
+            listOf("setprop", "sys.usb.config", "mtp"),
+            listOf("setprop", "service.adb.tcp.port", "-1"),
+            listOf("cmd", "package", "hide", "dev.dshn.app"),
+            listOf("cmd", "activity", "stop-app", "dev.dshn.app"),
+            listOf("kill", "-9", "0"),
+            listOf("pkill", "-f", "dshn"),
+            listOf("run-as", "dev.dshn.app", "ls"),
+            listOf("sm", "format", "public:179,64"),
+            listOf("vdc", "cryptfs", "enablecrypto"),
+            listOf("am", "broadcast", "-a", "android.intent.action.REBOOT")
         )
         for (argv in blockedCases) {
             val res = AdbArgvPolicy.evaluate(argv)

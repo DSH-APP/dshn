@@ -1,6 +1,5 @@
 package dev.dshn.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FlashOn
@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -203,9 +204,11 @@ private fun CompactChoiceRow(
         modifier = Modifier
             .fillMaxWidth()
             .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScaleLarge)
-            .clickable(
+            .selectable(
+                selected = selected,
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple()
+                indication = androidx.compose.material3.ripple(),
+                role = Role.RadioButton
             ) {
                 DshnHaptics.tick(view)
                 onClick()

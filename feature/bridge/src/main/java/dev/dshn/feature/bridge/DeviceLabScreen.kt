@@ -52,6 +52,7 @@ import dev.dshn.app.bridge.AdbPairingStage
 import dev.dshn.app.bridge.RootAuthStatus
 import dev.dshn.app.bridge.WirelessAdbClient
 import dev.dshn.app.data.AdbTransportMode
+import dev.dshn.app.data.parseArgvLine
 import dev.dshn.app.security.AdbArgvPolicy
 import dev.dshn.app.security.RootCommandPolicy
 import dev.dshn.core.ui.AppStrings
@@ -127,14 +128,14 @@ fun DeviceLabScreen(
     }
 
     val parsedCustomArgv = remember(customArgvDraft) {
-        customArgvDraft.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        parseArgvLine(customArgvDraft)
     }
     val customPreflight = remember(parsedCustomArgv) {
         AdbArgvPolicy.evaluate(parsedCustomArgv)
     }
 
     val parsedCustomRootArgv = remember(customRootArgvDraft) {
-        customRootArgvDraft.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        parseArgvLine(customRootArgvDraft)
     }
     val customRootPreflight = remember(parsedCustomRootArgv, settings.rootPolicyMode) {
         RootCommandPolicy.evaluate(parsedCustomRootArgv, settings.rootPolicyMode)

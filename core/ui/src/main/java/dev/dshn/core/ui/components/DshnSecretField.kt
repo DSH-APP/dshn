@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -90,7 +91,8 @@ fun DshnSecretField(
     containerColor: Color? = null,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
-    errorShakeTrigger: Any? = null
+    errorShakeTrigger: Any? = null,
+    inputTestTag: String? = null
 ) {
     val semantic = LocalDshnColors.current
     val cs = MaterialTheme.colorScheme
@@ -171,7 +173,8 @@ fun DshnSecretField(
                         modifier = Modifier
                             .weight(1f)
                             .padding(vertical = 10.dp)
-                            .onFocusChanged { focused = it.isFocused },
+                            .onFocusChanged { focused = it.isFocused }
+                            .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier),
                         decorationBox = { inner ->
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (value.isEmpty() && placeholder.isNotEmpty()) {

@@ -285,6 +285,11 @@ class SessionBridgeClient(
             put("locale", locale)
         }, timeoutMs = 15_000)
 
+    suspend fun listPluginPanelsJson(locale: String = "zh-CN"): JsonObject =
+        call("plugins.panels", buildJsonObject {
+            put("locale", locale)
+        }, timeoutMs = 15_000)
+
     suspend fun setPluginEnabledJson(name: String, enabled: Boolean): JsonObject =
         call("plugins.setEnabled", buildJsonObject {
             put("name", name)

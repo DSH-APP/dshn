@@ -13,20 +13,25 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +59,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
@@ -90,6 +96,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -97,6 +104,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -104,9 +112,11 @@ import dev.dshn.app.runtime.UiChatMessage
 import dev.dshn.app.runtime.UiImageAttachment
 import dev.dshn.app.runtime.UiToolCall
 import dev.dshn.core.ui.LocalDshnColors
+import dev.dshn.core.ui.LocalHtmlViewerLauncher
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.MarkdownText
 import dev.dshn.core.ui.TypingDots
+import dev.dshn.core.ui.extractHtmlPreviewPaths
 import dev.dshn.core.ui.components.DshnAnchoredMenuReveal
 import dev.dshn.core.ui.components.DshnCopyButton
 import dev.dshn.core.ui.components.DshnStaggeredMenuItem
@@ -593,6 +603,50 @@ private fun UserMessage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HtmlPreviewChipsRow(
+    paths: List<String>,
+    onOpen: (String) -> Unit
+) {
+    val isZh = LocalIsZh.current
+    val semantic = LocalDshnColors.current
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (path in paths) {
+            val fileName = path.substringAfterLast('/')
+            Surface(
+                onClick = { onOpen(path) },
+                shape = DshnShape.S,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, semantic.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (isZh) "预览 $fileName" else "Preview $fileName",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AssistantMessage(
     msg: UiChatMessage,
@@ -609,6 +663,10 @@ private fun AssistantMessage(
 ) {
     val nothingYet = msg.text.isEmpty() && msg.thinking.isEmpty() && msg.tools.isEmpty() && msg.images.isEmpty()
     val thinkingLive = msg.isStreaming && msg.text.isEmpty() && msg.tools.isEmpty()
+    val htmlViewer = LocalHtmlViewerLauncher.current
+    val htmlPreviewPaths = remember(msg.text, msg.isStreaming) {
+        if (msg.isStreaming || msg.text.isEmpty()) emptyList() else extractHtmlPreviewPaths(msg.text)
+    }
 
     if (msg.tools.isEmpty()) {
         // Pure Q&A turn: no task rail (UI standard §6, §11.2).
@@ -633,6 +691,20 @@ private fun AssistantMessage(
                         onCopyCode = { onCopy(it) }
                     )
                 }
+            }
+            if (htmlPreviewPaths.isNotEmpty() && htmlViewer != null) {
+                HtmlPreviewChipsRow(
+                    paths = htmlPreviewPaths,
+                    onOpen = { path ->
+                        htmlViewer.openLocalHtml(
+                            containerPath = path,
+                            title = path.substringAfterLast('/'),
+                            bundleName = "local",
+                            panelId = "preview",
+                            allowNetwork = false
+                        )
+                    }
+                )
             }
             AssistantFooter(
                 msg = msg,
@@ -724,6 +796,20 @@ private fun AssistantMessage(
                                     onCopyCode = { onCopy(it) }
                                 )
                             }
+                        }
+                        if (htmlPreviewPaths.isNotEmpty() && htmlViewer != null) {
+                            HtmlPreviewChipsRow(
+                                paths = htmlPreviewPaths,
+                                onOpen = { path ->
+                                    htmlViewer.openLocalHtml(
+                                        containerPath = path,
+                                        title = path.substringAfterLast('/'),
+                                        bundleName = "local",
+                                        panelId = "preview",
+                                        allowNetwork = false
+                                    )
+                                }
+                            )
                         }
                     }
                 }
@@ -895,6 +981,16 @@ private fun ImagePreviewDialog(image: UiImageAttachment, onDismiss: () -> Unit) 
     val state = rememberAttachmentThumbnailState(image, fullPx)
     var scale by remember(image.id) { mutableFloatStateOf(1f) }
     var pan by remember(image.id) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    fun clampPan(rawPan: Offset, s: Float): Offset {
+        if (s <= 1.01f || containerSize.width <= 0 || containerSize.height <= 0) return Offset.Zero
+        val maxX = containerSize.width * (s - 1f) / 2f
+        val maxY = containerSize.height * (s - 1f) / 2f
+        return Offset(
+            x = rawPan.x.coerceIn(-maxX, maxX),
+            y = rawPan.y.coerceIn(-maxY, maxY)
+        )
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -912,18 +1008,38 @@ private fun ImagePreviewDialog(image: UiImageAttachment, onDismiss: () -> Unit) 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .onSizeChanged { containerSize = it }
                     .pointerInput(image.id) {
-                        detectTransformGestures { _, panChange, zoomChange, _ ->
-                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
-                            scale = nextScale
-                            pan = if (nextScale <= 1.01f) {
-                                Offset.Zero
-                            } else {
-                                Offset(
-                                    x = (pan.x + panChange.x).coerceIn(-600f * nextScale, 600f * nextScale),
-                                    y = (pan.y + panChange.y).coerceIn(-600f * nextScale, 600f * nextScale)
-                                )
+                        detectTapGestures(
+                            onDoubleTap = { tapOffset ->
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    val target = 2.5f
+                                    val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+                                    val offsetFromCenter = (center - tapOffset) * (target - 1f)
+                                    scale = target
+                                    pan = clampPan(offsetFromCenter, target)
+                                }
+                            },
+                            onTap = {
+                                // Swallow taps on the image canvas when zoomed; dismiss only at 1x via background.
+                                if (scale <= 1.05f) onDismiss()
                             }
+                        )
+                    }
+                    .pointerInput(image.id) {
+                        detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                            val prevScale = scale
+                            val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+                            val ratio = nextScale / prevScale
+                            val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+                            val zoomedPan = (pan - (centroid - center)) * ratio + (centroid - center) + panChange
+                            scale = nextScale
+                            pan = clampPan(zoomedPan, nextScale)
                         }
                     },
                 contentAlignment = Alignment.Center
@@ -956,6 +1072,7 @@ private fun ImagePreviewDialog(image: UiImageAttachment, onDismiss: () -> Unit) 
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically
@@ -981,7 +1098,7 @@ private fun ImagePreviewDialog(image: UiImageAttachment, onDismiss: () -> Unit) 
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .pressFeedback(closeInteraction, DshnMotion.PressScale)
                 ) {
                     Box(contentAlignment = Alignment.Center) {

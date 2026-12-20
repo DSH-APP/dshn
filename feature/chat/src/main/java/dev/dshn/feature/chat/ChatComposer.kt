@@ -426,6 +426,10 @@ internal fun Composer(
             // alongside the one-time auto-switch banner from VoiceManager; CLOUD mode never auto-switches
             // and relies entirely on this inline action.
             val voiceCloudFailedError = voiceState.error
+            var lastCloudFailedError by remember { mutableStateOf("") }
+            if (voiceCloudFailedError != null) {
+                lastCloudFailedError = voiceCloudFailedError
+            }
             AnimatedVisibility(
                 visible = !voiceState.recording && !voiceState.transcribing && voiceState.cloudAsrFailed && voiceCloudFailedError != null,
                 enter = stripEnter,
@@ -444,7 +448,7 @@ internal fun Composer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            voiceCloudFailedError.orEmpty(),
+                            voiceCloudFailedError ?: lastCloudFailedError,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             maxLines = 3,
@@ -772,7 +776,7 @@ private fun VoiceSettingsIconButton(
             shape = CircleShape,
             color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
             modifier = Modifier
-                .size(36.dp)
+                .size(40.dp)
                 .pressFeedback(voiceBtnInteraction, DshnMotion.PressScale)
                 .testTag("chat_voice_menu_chip")
         ) {

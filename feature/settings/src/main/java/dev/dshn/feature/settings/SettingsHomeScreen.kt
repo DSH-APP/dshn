@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +96,7 @@ fun SettingsHomeScreen(
     vm: SettingsViewModel,
     onBack: () -> Unit,
     onOpenModel: () -> Unit,
+    onOpenAgents: () -> Unit,
     onOpenPermission: () -> Unit,
     onOpenPlugins: () -> Unit,
     onOpenDeviceBridge: () -> Unit,
@@ -201,30 +203,13 @@ fun SettingsHomeScreen(
                                 runtime.state == RuntimeLifecycleState.ERROR -> AgentDotState.Error
                                 else -> AgentDotState.Idle
                             }
-                            val (rtBg, rtFg) = when (tone) {
-                                PillTone.SUCCESS -> semantic.successContainer to semantic.onSuccessContainer
-                                PillTone.INFO -> cs.primaryContainer to cs.onPrimaryContainer
-                                PillTone.WARNING -> semantic.warningContainer to semantic.onWarningContainer
-                                PillTone.ERROR -> cs.errorContainer to cs.onErrorContainer
-                                PillTone.NEUTRAL -> cs.surfaceVariant to cs.onSurfaceVariant
-                            }
-                            Surface(color = rtBg, shape = DshnShape.Full) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
+                            StatusPill(
+                                text = rt,
+                                tone = tone,
+                                leading = {
                                     DshnStatusDot(state = runtimeDotState, dotSize = 7.dp, stateLabel = rt)
-                                    Text(
-                                        text = rt,
-                                        color = rtFg,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
-                            }
+                            )
                         }
                     }
                 }
@@ -271,7 +256,20 @@ fun SettingsHomeScreen(
                     else -> tr("未配置", "Not set")
                 }
                 val thirdPartyCount = settings.thirdPartyProviders.size
+                val activeAgentName = remember(settings.activeAgentProfileId, settings.customAgentProfiles) {
+                    dev.dshn.app.data.resolveActiveAgentProfile(
+                        settings.activeAgentProfileId,
+                        settings.customAgentProfiles
+                    ).name
+                }
                 SettingsGroup(tr("智能体", "Agent")) {
+                    SettingsRow(
+                        tr("Agent 引擎", "Agent engine"),
+                        icon = Icons.Rounded.SmartToy,
+                        value = activeAgentName,
+                        onClick = onOpenAgents
+                    )
+                    SettingsDivider()
                     SettingsRow(
                         tr("模型与 API Key", "Model & API key"),
                         icon = Icons.Rounded.Key,

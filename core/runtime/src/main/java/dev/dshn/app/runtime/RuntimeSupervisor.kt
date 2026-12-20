@@ -15,7 +15,10 @@ import dev.dshn.app.acp.PermissionOutcome
 import dev.dshn.app.acp.PermissionRequest
 import dev.dshn.app.acp.PromptBlock
 import dev.dshn.app.acp.SessionUpdate
+import dev.dshn.app.data.AgentProfile
+import dev.dshn.app.data.AgentRuntimeKind
 import dev.dshn.app.data.SettingsStore
+import dev.dshn.app.data.validateAgentProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +72,10 @@ data class RuntimeStatusSnapshot(
     val rootfsReady: Boolean,
     val bridgePingOk: Boolean,
     val permissionMode: String,
-    val imagePromptSupported: Boolean = false
+    val imagePromptSupported: Boolean = false,
+    val activeAgentId: String = AgentProfile.BUILTIN_DSH_ID,
+    val activeAgentName: String = AgentProfile.BUILTIN_DSH.name,
+    val supportsSessionBridge: Boolean = true
 )
 
 interface RuntimeEventSink {
@@ -145,6 +151,8 @@ class RuntimeSupervisor(
     @Volatile private var process: Process? = null
     @Volatile private var acpClient: AcpClient? = null
     @Volatile private var bridgePingOk: Boolean = false
+    @Volatile private var activeAgent: AgentProfile = AgentProfile.BUILTIN_DSH
+    @Volatile private var activeSecretValue: String? = null
     private var updateCollectorJob: Job? = null
     private var bridgeEventsJob: Job? = null
     private var watchdogJob: Job? = null
@@ -241,31 +249,64 @@ class RuntimeSupervisor(
 
         settingsStore.ensureContainerConfigSynced()
         val settings = settingsStore.current()
+        val selectedAgent = settingsStore.activeAgentProfile()
+        activeAgent = selectedAgent
+        val isBuiltinDsh = selectedAgent.kind == AgentRuntimeKind.BUILTIN_DSH
         if (bridgeSockFile.exists()) runCatching { bridgeSockFile.delete() }
 
-        val providerPatchFile = File(launcher.rootfs, "root/.dsh/dshn-providers.patch.yml")
-        val dshArgs = buildList {
-            add("--profile"); add("acp")
-            add("--patch"); add("/opt/dshn/dshn-bridge.patch.yml")
-            if (providerPatchFile.isFile) {
-                add("--patch"); add("/root/.dsh/dshn-providers.patch.yml")
+        val thirdPartyEnv = settingsStore.getActiveThirdPartyEnvVars()
+        val launchExe: String
+        val launchArgs: List<String>
+        val launchCwd: String
+        val launchEnv: Map<String, String>
+
+        if (isBuiltinDsh) {
+            activeSecretValue = null
+            val providerPatchFile = File(launcher.rootfs, "root/.dsh/dshn-providers.patch.yml")
+            launchExe = "/opt/node24/bin/dsh"
+            launchArgs = buildList {
+                add("--profile"); add("acp")
+                add("--patch"); add("/opt/dshn/dshn-bridge.patch.yml")
+                if (providerPatchFile.isFile) {
+                    add("--patch"); add("/root/.dsh/dshn-providers.patch.yml")
+                }
+            }
+            launchCwd = "/root"
+            launchEnv = thirdPartyEnv
+        } else {
+            val err = validateAgentProfile(selectedAgent)
+            if (err != null) {
+                updateState(RuntimeLifecycleState.ERROR, "Invalid agent profile '${selectedAgent.name}': $err")
+                return
+            }
+            launchExe = selectedAgent.command.trim()
+            launchArgs = selectedAgent.args
+            launchCwd = selectedAgent.defaultCwd?.takeIf { it.isNotBlank() } ?: settings.defaultCwd.ifBlank { "/root" }
+            val secret = settingsStore.getAgentSecret(selectedAgent.id)
+            activeSecretValue = secret
+            launchEnv = buildMap {
+                putAll(thirdPartyEnv)
+                putAll(selectedAgent.env)
+                if (selectedAgent.secretEnvName.isNotBlank() && !secret.isNullOrBlank()) {
+                    put(selectedAgent.secretEnvName.trim(), secret)
+                }
             }
         }
-        val thirdPartyEnv = settingsStore.getActiveThirdPartyEnvVars()
 
         val proc = try {
             launcher.start(
-                "/opt/node24/bin/dsh",
-                *dshArgs.toTypedArray(),
+                launchExe,
+                *launchArgs.toTypedArray(),
+                cwd = launchCwd,
                 permissionMode = settings.permissionMode.envValue,
                 extraWorkspaceBind = settings.extraWorkspaceBindHostPath,
                 deepseekBaseUrl = settings.deepseekBaseUrl,
                 deepseekSearchBaseUrl = settings.deepseekSearchBaseUrl,
                 webSearchProvider = settings.webSearchProvider,
-                extraEnv = thirdPartyEnv
+                extraEnv = launchEnv
             )
         } catch (t: Throwable) {
-            updateState(RuntimeLifecycleState.ERROR, "Failed to spawn dsh container: ${t.message}")
+            updateState(RuntimeLifecycleState.ERROR, "Failed to spawn agent '${selectedAgent.name}': ${t.message}")
             return
         }
         process = proc
@@ -328,7 +369,7 @@ class RuntimeSupervisor(
             // or protocol version; log the negotiated protocol and the installed DSH instead so it isn't misread.
             val agentName = runCatching { init["agentInfo"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
             val protocol = runCatching { init["protocolVersion"]?.jsonPrimitive?.contentOrNull }.getOrNull() ?: "?"
-            appendLog("[acp] initialize ok: agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp})")
+            appendLog("[acp] initialize ok: profile=${selectedAgent.name} agent=$agentName protocol=v$protocol dsh=${manifest.dshVersion} (imagePrompt=${caps.imagePrompt}, httpMcp=${caps.httpMcp}, bridge=$isBuiltinDsh)")
         } catch (t: Throwable) {
             val exitCode = waitBrieflyForExitCode(proc)
             val detailMsg = formatInitFailure(t.message, exitCode)
@@ -338,14 +379,19 @@ class RuntimeSupervisor(
             return
         }
 
-        bridgeClient.startEventSubscription()
-        bridgePingOk = waitForBridgePing(timeoutMs = 15_000)
-        if (!bridgePingOk) {
-            appendLog("[bridge] session-bridge.sock did not respond immediately; continuing in degraded mode")
-            updateState(RuntimeLifecycleState.DEGRADED, "ACP ready; session bridge UDS unavailable")
+        if (isBuiltinDsh) {
+            bridgeClient.startEventSubscription()
+            bridgePingOk = waitForBridgePing(timeoutMs = 15_000)
+            if (!bridgePingOk) {
+                appendLog("[bridge] session-bridge.sock did not respond immediately; continuing in degraded mode")
+                updateState(RuntimeLifecycleState.DEGRADED, "ACP ready; session bridge UDS unavailable")
+            } else {
+                appendLog("[bridge] session-bridge.sock healthy")
+                updateState(RuntimeLifecycleState.HEALTHY, "DSH ACP ready (dsh ${manifest.dshVersion})")
+            }
         } else {
-            appendLog("[bridge] session-bridge.sock healthy")
-            updateState(RuntimeLifecycleState.HEALTHY, "DSH ACP ready (dsh ${manifest.dshVersion})")
+            bridgePingOk = false
+            updateState(RuntimeLifecycleState.HEALTHY, "${selectedAgent.name} ACP ready")
         }
         startWatchdog()
     }
@@ -385,10 +431,14 @@ class RuntimeSupervisor(
                     )
                     break
                 }
-                val pingOk = bridgeClient.ping(timeoutMs = 2_500)
-                bridgePingOk = pingOk
-                if (pingOk && state == RuntimeLifecycleState.DEGRADED && (acpClient?.totalBadLines ?: 0) == 0) {
-                    updateState(RuntimeLifecycleState.HEALTHY, "DSH ACP healthy")
+                if (activeAgent.hasSessionBridge) {
+                    val pingOk = bridgeClient.ping(timeoutMs = 2_500)
+                    bridgePingOk = pingOk
+                    if (pingOk && state == RuntimeLifecycleState.DEGRADED && (acpClient?.totalBadLines ?: 0) == 0) {
+                        updateState(RuntimeLifecycleState.HEALTHY, "DSH ACP healthy")
+                    }
+                } else {
+                    bridgePingOk = false
                 }
             }
         }
@@ -662,6 +712,7 @@ class RuntimeSupervisor(
     }
 
     suspend fun deleteSessionFromBridge(sessionId: String): String {
+        requireSessionBridgeSupported("sessions.delete")
         val sid = sessionId.trim()
         require(sid.isNotEmpty()) { "sessionId is required" }
         if (activePrompts.values.contains(sid)) {
@@ -773,17 +824,20 @@ class RuntimeSupervisor(
     }
 
     suspend fun listSessionsFromBridge(): String {
+        requireSessionBridgeSupported("sessions.list")
         val items = bridgeClient.listSessions()
         return json.encodeToString(items)
     }
 
     suspend fun readSurfaceFromBridge(sessionId: String): String {
+        requireSessionBridgeSupported("sessions.surface")
         val obj = bridgeClient.readSurfaceJson(sessionId)
         return LargePayloadXfer.encode(ipcXferDir, "surface", obj.toString())
     }
 
     /** Reads one stored history picture (<= 4 MiB after DSH normalization) as `{ok, mediaType, bytes, base64}`. */
     suspend fun readAttachmentImageFromBridge(refJson: String): String {
+        requireSessionBridgeSupported("attachments.readImage")
         val ref = AttachmentImageRefs.parse(refJson)
             ?: throw IllegalArgumentException("INVALID_ATTACHMENT_REF: attachment reference is invalid")
         val obj = bridgeClient.readAttachmentImageJson(ref)
@@ -791,81 +845,97 @@ class RuntimeSupervisor(
     }
 
     suspend fun listCommandsFromBridge(sessionId: String?): String {
+        requireSessionBridgeSupported("commands.list")
         val cmds = bridgeClient.listCommands(sessionId)
         return json.encodeToString(cmds)
     }
 
     suspend fun executeCommandFromBridge(sessionId: String, line: String): String {
+        requireSessionBridgeSupported("commands.execute")
         val res = bridgeClient.executeCommand(sessionId, line)
         return res.toString()
     }
 
     suspend fun inspectContextFromBridge(sessionId: String?): String {
+        requireSessionBridgeSupported("context.inspect")
         val obj = bridgeClient.inspectContextJson(sessionId)
         return LargePayloadXfer.encode(ipcXferDir, "ctxinspect", obj.toString())
     }
 
     suspend fun listPluginsFromBridge(locale: String): String {
+        requireSessionBridgeSupported("plugins.list")
         val obj = bridgeClient.listPluginsJson(locale)
         return LargePayloadXfer.encode(ipcXferDir, "plugins", obj.toString())
     }
 
     suspend fun setPluginEnabledFromBridge(name: String, enabled: Boolean): String {
+        requireSessionBridgeSupported("plugins.setEnabled")
         val res = bridgeClient.setPluginEnabledJson(name, enabled)
         return res.toString()
     }
 
     suspend fun installPluginFromBridge(spec: String, enabled: Boolean): String {
+        requireSessionBridgeSupported("plugins.install")
         val res = bridgeClient.installPluginJson(spec, enabled)
         return res.toString()
     }
 
     suspend fun removePluginFromBridge(name: String): String {
+        requireSessionBridgeSupported("plugins.remove")
         val res = bridgeClient.removePluginJson(name)
         return res.toString()
     }
 
     suspend fun installPnpmFromBridge(): String {
+        requireSessionBridgeSupported("plugins.installPnpm")
         val res = bridgeClient.installPnpmJson()
         return res.toString()
     }
 
     suspend fun syncProvidersFromBridge(providersJson: String): String {
+        requireSessionBridgeSupported("providers.sync")
         val res = bridgeClient.syncProvidersJson(providersJson)
         return res.toString()
     }
 
     suspend fun getSpeechStatusFromBridge(): String {
+        requireSessionBridgeSupported("speech.status")
         val res = bridgeClient.speechStatusJson()
         return res.toString()
     }
 
     suspend fun transcribeSpeechFromBridge(wavContainerPath: String, language: String): String {
+        requireSessionBridgeSupported("speech.transcribe")
         val res = bridgeClient.speechTranscribeJson(wavContainerPath, language)
         return res.toString()
     }
 
     suspend fun synthesizeSpeechFromBridge(text: String, voice: String, outContainerPath: String): String {
+        requireSessionBridgeSupported("speech.synthesize")
         val res = bridgeClient.speechSynthesizeJson(text, voice, outContainerPath)
         return res.toString()
     }
 
     suspend fun getSessionRuntimeStateFromBridge(sessionId: String?): String {
+        requireSessionBridgeSupported("session.state")
         val res = bridgeClient.sessionStateJson(sessionId)
         return res.toString()
     }
 
     suspend fun setPlanModeFromBridge(sessionId: String, active: Boolean): String {
+        requireSessionBridgeSupported("session.planMode")
         val res = bridgeClient.setPlanModeJson(sessionId, active)
         return res.toString()
     }
 
     suspend fun controlGoalFromBridge(sessionId: String, action: String): String {
+        requireSessionBridgeSupported("session.goal")
         val res = bridgeClient.controlGoalJson(sessionId, action)
         return res.toString()
     }
 
     suspend fun replyQuestion(requestId: String, answersJson: String, cancelled: Boolean) {
+        if (!activeAgent.hasSessionBridge) return
         val qSid = pendingQuestionSessions.remove(requestId)
         if (!qSid.isNullOrEmpty()) {
             acpClient?.setSessionWaitingForUser(qSid, waiting = false)
@@ -883,6 +953,7 @@ class RuntimeSupervisor(
     fun getStatusJson(): String {
         val m = envManager.loadManifest()
         val s = settingsStore.current()
+        val agent = activeAgent
         val snapshot = RuntimeStatusSnapshot(
             state = state.name,
             detail = detail,
@@ -894,7 +965,10 @@ class RuntimeSupervisor(
             rootfsReady = m.rootfsReady && launcher.isReady(),
             bridgePingOk = bridgePingOk,
             permissionMode = s.permissionMode.envValue,
-            imagePromptSupported = acpClient?.agentCapabilities?.imagePrompt == true
+            imagePromptSupported = acpClient?.agentCapabilities?.imagePrompt == true,
+            activeAgentId = agent.id,
+            activeAgentName = agent.name,
+            supportsSessionBridge = agent.hasSessionBridge
         )
         return json.encodeToString(snapshot)
     }
@@ -917,8 +991,14 @@ class RuntimeSupervisor(
 
     private fun requireHealthyClient(): AcpClient {
         val c = acpClient
-        check(c != null && !c.isClosed) { "DSH runtime is not running (state=$state)" }
+        check(c != null && !c.isClosed) { "Agent runtime (${activeAgent.name}) is not running (state=$state)" }
         return c
+    }
+
+    private fun requireSessionBridgeSupported(op: String) {
+        check(activeAgent.hasSessionBridge) {
+            "[BRIDGE_UNSUPPORTED] Operation '$op' requires the built-in DSH session bridge (active agent: ${activeAgent.name})"
+        }
     }
 
     private fun updateWakeLock() {
@@ -981,7 +1061,11 @@ class RuntimeSupervisor(
     }
 
     private fun appendLog(line: String) {
-        val clean = line.replace(Regex("""sk-[A-Za-z0-9_-]{12,}"""), "[REDACTED_KEY]")
+        var clean = line.replace(Regex("""sk-[A-Za-z0-9_-]{12,}"""), "[REDACTED_KEY]")
+        val secret = activeSecretValue
+        if (!secret.isNullOrBlank() && secret.length >= 8) {
+            clean = clean.replace(secret, "[REDACTED_SECRET]")
+        }
         synchronized(logLock) {
             if (logRing.size >= 220) logRing.removeFirst()
             logRing.addLast(clean)

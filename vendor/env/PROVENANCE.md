@@ -1,6 +1,6 @@
 # DSHN Bundled Runtime Environment Provenance
 
-> Built: 2026-12-13 · Bundle Version: `0.4.0-u24.04.5-n24.22.3-dsh0.3.0-rc.1-pnpm10.34.9-acp-glibc` · Architecture: `linux/arm64` (`arm64-v8a`)
+> Built: 2026-12-20 · Bundle Version: `0.4.0-u24.04.5-n24.22.3-dsh0.3.0-rc.4-pnpm10.34.9-acp-glibc` · Architecture: `linux/arm64` (`arm64-v8a`)
 
 All runtime archives embedded under `app/src/main/assets/env/` are sourced from official upstream releases, verified against official SHA-256 checksums, and streamed/verified again on-device during installation (`EnvManager.installBundledEnvironment` + `TarGzExtractor`).
 
@@ -10,7 +10,7 @@ All runtime archives embedded under `app/src/main/assets/env/` are sourced from 
 |---|---|---|---|---|
 | **Ubuntu Base Rootfs** | `24.04.5` (`noble`, `arm64`) | `https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz` | 28.55 MB (`29,936,675` B) | `a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2` |
 | **Node.js LTS (Krypton)** | `v24.22.3` (`linux-arm64`) | `https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.gz` | 55.36 MB (`58,051,304` B) | `261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8` |
-| **DeepSeek Harness (ACP Slim)** | `@deepseek-ai/dsh@0.3.0-rc.1` (`linux-arm64`, `glibc`) | `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.1.tgz` (`sha512-phmaf91dmom0fQ7a...`, `npm install --os=linux --cpu=arm64 --libc=glibc --omit=dev`) | 33.94 MB (`35,584,164` B) | `450b34ad5fd2dd26b6262c2815a0e88bd1d0be159eb951edc8a857288dd7b55c` |
+| **DeepSeek Harness (ACP Slim)** | `@deepseek-ai/dsh@0.3.0-rc.4` (`linux-arm64`, `glibc`) | `https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.4.tgz` (`sha512-oFCpk2UMNSwwVECC...`, `npm install --os=linux --cpu=arm64 --libc=glibc --omit=dev`) | 34.97 MB (`36,672,969` B) | `c0bb60874c1c6e15368e69e3a12be47e132120dc64104f9aee9110e06865e8ab` |
 | **pnpm (Plugin Package Manager)** | `pnpm@10.34.9` (pure JS, verbatim npm tarball) | `https://registry.npmjs.org/pnpm/-/pnpm-10.34.9.tgz` (`sha512-9JtajqD97bRLs8DB1ldQkqU8KVDZW3rRXfEfF5dId6LeOgHAfpNOmyjOcW5RwJqUlixzBtCb4uHksYqMh2L9Mg==` = registry `dist.integrity`) | 4.67 MB (`4,895,615` B) | `7e8a946108e7baab119e51d27c24d6178b46545422643dbc91e34e2f1ee32e0f` |
 | **Mozilla Root CA Bundle** | Node.js `tls.rootCertificates` (120 CAs) | Exported from official Node.js root trust store | 0.17 MB (`179,722` B) | `30b7a0242d363aa77faa2b2bb71f802c7890765e3350f8a566c4fccf4b7ad4f2` |
 
@@ -21,7 +21,7 @@ All runtime archives embedded under `app/src/main/assets/env/` are sourced from 
 - `scripts/env/verify-env-assets.mjs`: verifies every archive in `app/src/main/assets/env/bundle-manifest.json` against on-disk `.bin` size and SHA-256.
 
 ## Packaging, Trimming & Security Notes
-- **Upstream archive integrity & optional startup fast-path**: The bundled `@deepseek-ai/dsh@0.2.2-rc.5` archive files and `package.json` are shipped verbatim without source patches. All DSHN functional integrations (chat, history, plugins, context inspector, MCP device bridge) stay strictly outside DSH source via ACP, insert-only `--patch`, and MCP. At container startup, `EnvManager.applyDshProfileResolutionOptimization()` optionally applies 1 idempotent, MIT-licensed DSH Sugar boot optimization to `@deepseek-ai/dsh-app-boot` (automatically skipped if upstream layout changes).
+- **Upstream archive integrity & optional startup fast-path**: The bundled `@deepseek-ai/dsh@0.3.0-rc.4` archive files and `package.json` are shipped verbatim without source patches. All DSHN functional integrations (chat, history, plugins, context inspector, MCP device bridge) stay strictly outside DSH source via ACP, insert-only `--patch`, and MCP. At container startup, `EnvManager.applyDshProfileResolutionOptimization()` optionally applies 1 idempotent, MIT-licensed DSH Sugar boot optimization to `@deepseek-ai/dsh-app-boot` (automatically skipped if upstream layout changes).
 - **ACP Reachability Pruning (`-79.5 MB` compressed / `-424 MB` raw)**: Computed exact transitive closure of `dsh --profile acp` + CLI/SDK/Cordis/tools/skills/MCP/PTY (414 packages kept). Trimmed 196 desktop/web/voice/office-only packages unreachable in native Android ACP mode, including `@deepseek-ai/libreoffice-kit-wasm` (145 MB), `sherpa-onnx-linux-arm64` (38.4 MB), `@deepseek-ai/dsh-experimental-inspector` (24 MB), `@deepseek-ai/dsh-client-ui-sidebar-documentpreview` (22.4 MB), `@deepseek-ai/dsh-web-frontend` (20.1 MB), `@deepseek-ai/dsh-client-ui-*`, `@deepseek-ai/dsh-cua*`, Windows PowerShell/conpty/darwin/x64/musl prebuilds, `.map`, `.d.ts`, and duplicate `@deepseek-ai/*/src` TS sources. Also hoisted `zod@4.6.6` once (eliminating 68 nested duplicates).
 - **Verified `ELF-aarch64` (`0755`) glibc native modules**:
   - `node-addon-require-builtin-linux-arm64-gnu/prebuilt/linux-arm64-gnu-napi-v9.node`

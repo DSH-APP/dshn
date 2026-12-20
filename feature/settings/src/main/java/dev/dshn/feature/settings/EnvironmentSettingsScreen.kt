@@ -261,7 +261,8 @@ fun EnvironmentSettingsScreen(
                     InfoBanner(
                         title = tr("DSH 更新结果", "DSH update result"),
                         text = "${up.previousVersion.ifEmpty { "?" }} → ${up.installedVersion} · " +
-                            (if (up.selfTestPassed) tr("自检通过", "self-test passed") else tr("自检未通过", "self-test failed")),
+                            (if (up.selfTestPassed) tr("自检通过", "self-test passed") else tr("自检未通过", "self-test failed")) +
+                            (up.snapshotId?.takeIf { it.isNotBlank() }?.let { tr("\n更新前快照：$it", "\nPre-update snapshot: $it") } ?: ""),
                         tone = if (up.selfTestPassed) PillTone.SUCCESS else PillTone.WARNING
                     )
                 }
@@ -311,7 +312,8 @@ fun EnvironmentSettingsScreen(
                     }
                     SettingsDivider()
                     SettingsRow(
-                        tr("通过 npm 更新 DSH", "Update DSH via npm"),
+                        if (atTarget) tr("通过 npm 更新/重装 DSH", "Update/reinstall DSH via npm")
+                        else tr("更新 DSH", "Update DSH"),
                         value = EnvManager.TARGET_DSH_VERSION,
                         icon = Icons.Rounded.Download,
                         enabled = manifest.rootfsReady && !upgrading && !install.inProgress,

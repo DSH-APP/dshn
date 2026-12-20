@@ -170,6 +170,109 @@ function pickLocalizedMeta(bundle, locale) {
   return { displayName, description };
 }
 
+const UI_PANEL_PROTECTED_MARKERS = [
+  "files/security",
+  "secrets.enc",
+  "adb_identity.enc",
+  "audit.jsonl",
+  ".credentials.yaml",
+  "agent_secrets.enc",
+  "third_party_keys.enc",
+  "deepseek_account.enc",
+];
+
+function containsUiPanelProtectedMarker(p) {
+  const norm = String(p || "").replace(/\\/g, "/").toLowerCase();
+  return UI_PANEL_PROTECTED_MARKERS.some((m) => norm.includes(m));
+}
+
+function isAllowedPanelEntryPath(p) {
+  const norm = String(p || "").replace(/\\/g, "/");
+  return norm.startsWith("/root/") || norm.startsWith("/mnt/workspace/");
+}
+
+function readBundleUiPanels(bundle) {
+  try {
+    const bundleName = String(bundle?.name ?? "").trim();
+    if (!bundleName || bundleName.includes("\0") || bundleName.includes("\\")) return [];
+    // Reject path traversal in bundle names while permitting scoped names like @scope/pkg.
+    const nameParts = bundleName.split("/");
+    if (nameParts.length > 2 || nameParts.some((seg) => !seg || seg === "." || seg === "..")) {
+      return [];
+    }
+
+    const dshHome = process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
+    const candidateRoots = [];
+    for (const raw of [bundle?.root, bundle?.path, bundle?.dir]) {
+      if (typeof raw === "string" && raw.trim().startsWith("/")) {
+        candidateRoots.push(raw.trim());
+      }
+    }
+    candidateRoots.push(path.join(dshHome, "profiles", "acp", "node_modules", ...nameParts));
+
+    let pkgJson = null;
+    let realBundleRoot = null;
+    for (const cand of candidateRoots) {
+      try {
+        const pkgPath = path.join(cand, "package.json");
+        if (!fs.existsSync(pkgPath)) continue;
+        const resolvedRoot = fs.realpathSync(cand);
+        if (!isAllowedPanelEntryPath(resolvedRoot) || containsUiPanelProtectedMarker(resolvedRoot)) {
+          continue;
+        }
+        pkgJson = JSON.parse(fs.readFileSync(path.join(resolvedRoot, "package.json"), "utf8"));
+        realBundleRoot = resolvedRoot;
+        break;
+      } catch {}
+    }
+    if (!pkgJson || !realBundleRoot) return [];
+
+    const declared = pkgJson?.dshn?.uiPanels;
+    if (!Array.isArray(declared) || declared.length === 0) return [];
+
+    const out = [];
+    const seenIds = new Set();
+    for (const raw of declared) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const id = typeof raw.id === "string" ? raw.id.trim() : "";
+      const title = typeof raw.title === "string" ? raw.title.trim() : "";
+      const entry = typeof raw.entry === "string" ? raw.entry.trim().replace(/\\/g, "/") : "";
+      if (!id || !/^[A-Za-z0-9._-]{1,64}$/.test(id) || seenIds.has(id)) continue;
+      if (!title || title.length > 80) continue;
+      if (!entry || entry.startsWith("/") || entry.includes("\0")) continue;
+      if (!/\.html?$/i.test(entry)) continue;
+      const entryParts = entry.split("/");
+      if (entryParts.some((seg) => !seg || seg === "." || seg === "..")) continue;
+      if (containsUiPanelProtectedMarker(entry)) continue;
+
+      const joined = path.resolve(realBundleRoot, entry);
+      if (!isStrictSubpath(realBundleRoot, joined)) continue;
+      let realEntry;
+      try {
+        realEntry = fs.realpathSync(joined);
+        if (!fs.statSync(realEntry).isFile()) continue;
+      } catch {
+        continue;
+      }
+      if (!isStrictSubpath(realBundleRoot, realEntry)) continue;
+      if (!isAllowedPanelEntryPath(realEntry) || containsUiPanelProtectedMarker(realEntry)) continue;
+
+      seenIds.add(id);
+      out.push({
+        id,
+        title,
+        entry,
+        entryPath: realEntry,
+        allowNetwork: raw.allowNetwork === true,
+      });
+      if (out.length >= 8) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function extractLastTurnUsage(events) {
   if (!Array.isArray(events)) return null;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -755,6 +858,7 @@ export function apply(ctx) {
         listedByDefault: b.listedByDefault !== false,
         pluginCount: rows.length,
         plugins: rows,
+        uiPanels: b.enabled ? readBundleUiPanels(b) : [],
         errorCode: typeof b.error?.code === "string" ? b.error.code : null,
         errorMessage:
           typeof b.error?.message === "string"
@@ -1076,6 +1180,31 @@ export function apply(ctx) {
         case "plugins.list": {
           const data = await listPlugins(params.locale ?? "zh-CN");
           return reply(data);
+        }
+
+        case "plugins.panels": {
+          const data = await listPlugins(params.locale ?? "zh-CN");
+          const panels = [];
+          for (const b of data.bundles ?? []) {
+            if (!b?.enabled || !Array.isArray(b.uiPanels)) continue;
+            for (const p of b.uiPanels) {
+              panels.push({
+                bundleName: b.name,
+                bundleDisplayName: b.displayName,
+                id: p.id,
+                title: p.title,
+                entry: p.entry,
+                entryPath: p.entryPath,
+                allowNetwork: Boolean(p.allowNetwork),
+              });
+            }
+          }
+          return reply({
+            ok: data.ok,
+            available: data.available,
+            panels,
+            error: data.error ?? null,
+          });
         }
 
         case "plugins.setEnabled": {

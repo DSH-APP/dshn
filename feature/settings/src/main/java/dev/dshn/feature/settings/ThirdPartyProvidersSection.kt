@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Checklist
@@ -244,6 +247,7 @@ internal fun ThirdPartyProvidersSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThirdPartyProviderItem(
     provider: ThirdPartyProviderConfig,
@@ -321,9 +325,9 @@ private fun ThirdPartyProviderItem(
             InfoBanner(text = fetchState.error, tone = PillTone.ERROR)
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (totalCount == 0) {
@@ -375,8 +379,6 @@ private fun ThirdPartyProviderItem(
                     }
                 }
             }
-
-            Spacer(Modifier.weight(1f))
 
             if (canConnect) {
                 TextButton(
@@ -439,6 +441,8 @@ private fun ThirdPartyProviderFormSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -492,7 +496,7 @@ private fun ThirdPartyProviderFormSheet(
                     tr("API Key（本机独立加密保存）", "API key (encrypted on device)")
                 },
                 placeholder = "sk-...",
-                modifier = Modifier.testTag("third_party_new_apikey_input")
+                inputTestTag = "third_party_new_apikey_input"
             )
 
             Spacer(Modifier.height(4.dp))
@@ -573,6 +577,7 @@ private fun ThirdPartyModelsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {

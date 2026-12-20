@@ -238,7 +238,8 @@ fun ApiKeyField(
                 )
             }
         } else null,
-        modifier = modifier.testTag("api_key_input")
+        inputTestTag = "api_key_input",
+        modifier = modifier
     )
 }
 

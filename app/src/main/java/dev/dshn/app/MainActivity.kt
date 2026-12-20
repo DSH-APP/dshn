@@ -18,6 +18,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,8 +33,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.navigation.DshnNavHost
+import dev.dshn.app.viewer.PluginHtmlViewerActivity
 import dev.dshn.core.ui.DshnSnackbar
 import dev.dshn.core.ui.DshnTheme
+import dev.dshn.core.ui.HtmlViewerLauncher
+import dev.dshn.core.ui.LocalHtmlViewerLauncher
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.motion.ProvideDshnMotion
 import dev.dshn.core.ui.motion.configureWindowRefreshRate
@@ -118,29 +122,45 @@ class MainActivity : ComponentActivity() {
                     appVm.dismissBanner(b.id)
                 }
 
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    DshnNavHost(
-                        navController = navController,
-                        appContainer = appContainer,
-                        activityOwner = this@MainActivity,
-                        startDestination = startDestination,
-                        onComposerHeight = { composerHeight = it },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                val htmlViewerLauncher = remember {
+                    HtmlViewerLauncher { containerPath, title, bundleName, panelId, allowNetwork ->
+                        startActivity(
+                            PluginHtmlViewerActivity.createIntent(
+                                context = this@MainActivity,
+                                containerPath = containerPath,
+                                title = title,
+                                bundleName = bundleName,
+                                panelId = panelId,
+                                allowNetwork = allowNetwork
+                            )
+                        )
+                    }
+                }
+                CompositionLocalProvider(LocalHtmlViewerLauncher provides htmlViewerLauncher) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        DshnNavHost(
+                            navController = navController,
+                            appContainer = appContainer,
+                            activityOwner = this@MainActivity,
+                            startDestination = startDestination,
+                            onComposerHeight = { composerHeight = it },
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        snackbar = { data -> DshnSnackbar(data = data) },
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .imePadding()
-                            .padding(bottom = if (isChatDestination) composerHeight + 8.dp else 12.dp)
-                    )
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            snackbar = { data -> DshnSnackbar(data = data) },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .padding(bottom = if (isChatDestination) composerHeight + 8.dp else 12.dp)
+                        )
+                    }
                 }
 
                 pendingPermission?.let { req ->

@@ -3,9 +3,9 @@
 [English](README.md) | **简体中文**
 
 > **把完整的 DeepSeek Harness（DSH）编码与对话智能体装进原生安卓应用。**  
-> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.6`**（`dev.dshn.app` · 内置 **`DSH 0.3.0-rc.1`** + **`pnpm 10.34.9`**）
+> 当前默认分支：`feat/rust-perf-engine` · RC 版本 **`v0.4.0-rc.9`**（`dev.dshn.app` · 内置 **`DSH 0.3.0-rc.4`** + **`pnpm 10.34.9`**）
 
-DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.3.0-rc.1`，开箱即用，支持 **Plan Mode 计划模式**、**实时任务进度轨（`DshnTaskRail`）与 `/goal` 目标控制**、**云端/系统语音听写与朗读**、**历史图片重开回显**、**60/120Hz 动效库**以及 **Android 原生 DNS 桥与 VPN/切网实时同步**，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
+DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`libdshn_core.so`）** 与 **[`bxroot`](https://github.com/qiannianhuanxiang/bxroot)** 构建的 [`@deepseek-ai/dsh`](https://github.com/deepseek-ai/dsh) 原生安卓客户端。它面向 **Android 11–17（`arm64-v8a`）**，**默认免 Root、免 Termux、无需电脑**——安装包已自带离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 `DSH 0.3.0-rc.4`，开箱即用，支持 **Plan Mode 计划模式**、**实时任务进度轨（`DshnTaskRail`）与 `/goal` 目标控制**、**可插拔 ACP Agent 配置**、**独立 `:webview` 进程本地 HTML / 插件面板预览**、**云端/系统语音听写与朗读**、**历史图片重开回显**、**60/120Hz 动效库**以及 **Android 原生 DNS 桥与 VPN/切网实时同步**，并在功能集成层面**零修改上游 DSH 源码**（完全通过标准 ACP 协议、只增式 `--patch` 桥接与 MCP 服务器对接）。
 
 ---
 
@@ -34,7 +34,7 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
 首次打开 DSHN 会进入内置的 6 步设置向导（进度在后台被杀后自动恢复，日后可随时在「设置 → 重新运行设置向导」重开）：
 
 1. **欢迎**：了解本地容器智能体模式与安全边界。
-2. **离线运行环境**：一键将 APK 内置的 Ubuntu `24.04.5`、Node.js `24.22.3`、`pnpm 10.34.9` 与 `DSH 0.2.2-rc.5` 经 Rust 流式校验（SHA-256）并解压至应用私有目录。
+2. **离线运行环境**：一键将 APK 内置的 Ubuntu `24.04.5`、Node.js `24.22.3`、`pnpm 10.34.9` 与 `DSH 0.3.0-rc.4` 经 Rust 流式校验（SHA-256）并解压至应用私有目录。
 3. **模型凭证**：可直接使用 **DeepSeek 官方账号登录**、粘贴 **DeepSeek 官方 API Key**，或跳过并在设置中配置**第三方 OpenAI 兼容服务端**。
 4. **执行权限档位**：选择默认容器执行模式（`Workspace Write` / `Read Only` / `Full Access (Bash Enabled)`）。
 5. **后台保活**：按需授予通知权限与电池优化豁免，降低长任务在息屏时被系统清理的概率。
@@ -77,7 +77,7 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
 
 ### 3. 插件管理（内置 `pnpm 10.34.9`）
 
-入口位于左侧抽屉「**插件**」或「**设置 → 插件管理**」，直接对接 DSH `0.2.2-rc.5` 的 `pluginManager` 服务：
+入口位于左侧抽屉「**插件**」或「**设置 → 插件管理**」，直接对接 DSH `0.3.0-rc.4` 的 `pluginManager` 服务：
 
 - **内置可选插件**：离线一键启用 / 停用随 DSH 附带的 16 个官方可选插件包；
 - **外部与本地导入**：支持输入 npm 包名、GitHub 仓库安装/卸载，或通过 Android 系统文件选择器导入本地 `.tgz` / `.tar.gz` / `.zip` 插件包（开放 `*/*` 避免厂商选择器灰显 `.tgz`、流式预校验 `package.json` 与 `dsh.bundle`、修复 ZIP 权限与可执行位、防御 Zip-Slip、清理/配额自动保护已安装本地插件）；
@@ -102,7 +102,7 @@ DSHN 是一款基于 **Jetpack Compose (Material 3)**、**Rust 原生核心（`l
 | **信息与观测** | `device_info`、`device_sensors`、`device_screen_tree`、`device_screenshot` | 读取设备状态、传感器、无障碍界面树与截屏（观测调用含 250 ms 限频） |
 | **主屏交互** | `device_tap`、`device_swipe`、`device_input`、`device_global_action` | 需显式开启无障碍操控权限，变更类动作默认逐次弹窗确认 |
 | **后台虚拟屏** | `device_virtual_display_open`、`device_virtual_display_action` | 经已授权 Root 或无线 ADB 启动独立 `VirtualDisplayAgent`，绕过 OriginOS 等系统对 `overlay_display_devices` 的禁用，不打扰主屏；支持 5 档分辨率预设（`540×960` / `720×1280` / `900×1600` / `1080×1920` / `1280×720` 横屏）热切换与 Rust JPEG 实时预览 |
-| **ADB / Root 通道** | `device_adb_exec`、`device_root_status`、`device_root_exec` | 无线 ADB 局域网发现/配对与结构化 `AdbArgvPolicy` 白名单；可选 `su` 授权（可设 TTL 时效）与 `RootCommandPolicy` 校验 |
+| **ADB / Root 通道** | `device_adb_exec`、`device_root_status`、`device_root_exec` | 无线 ADB 局域网发现/配对与高危命令黑名单 `AdbArgvPolicy`；可选 `su` 授权（可设 TTL 时效）与 `RootCommandPolicy` 校验 |
 
 页面内还提供高级「**调试台（Device Lab）**」用于单步测试各项设备能力，所有调用均记录至私有审计日志 `audit.jsonl`。
 
@@ -124,12 +124,12 @@ DSHN 维护 **RC 稳定线（本分支）** 与 **Alpha 预览线** 两条独立
 |---|---|---|
 | **Git 分支** | `feat/rust-perf-engine` | `preview/dsh-0.2.3-alpha.3` |
 | **应用名称 / 包名** | `DSHN` · `dev.dshn.app` | `DSHN Alpha` · `dev.dshn.app.alpha` |
-| **版本号 / `versionCode`** | **`0.4.0-rc.5`** / `40005`（`0.4.x`） | **`0.5.0-alpha.2`** / `50002`（`0.5.x`） |
-| **内置 DSH 版本** | **`0.2.2-rc.5`** | **`0.2.3-alpha.3`** |
+| **版本号 / `versionCode`** | **`0.4.0-rc.9`** / `40009`（`0.4.x`） | **`0.5.0-alpha.2`** / `50002`（`0.5.x`） |
+| **内置 DSH 版本** | **`0.3.0-rc.4`** | **`0.2.3-alpha.3`** |
 | **内置工具链** | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` | Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` |
 | **OAuth 回调 / 图标** | `dshn://deepseek-account` · 蓝色图标 | `dshn-alpha://deepseek-account` · 紫色渐变图标 |
 | **正式签名配置** | `rcRelease`（`DSHN_RC_*`） | `alphaRelease`（`DSHN_ALPHA_*`） |
-| **差异特性** | 纯净稳定线：**不含** 0.2.3 语音（无麦克风权限）与 Git 插件导入器 | 额外包含 DSH 0.2.3 语音（ASR/TTS）与 Git 插件导入器 |
+| **差异特性** | 完整 RC：含语音（ASR/TTS）、Git 插件导入、可插拔 ACP Agent 与独立 `:webview` HTML 预览 | Alpha 预览分支 |
 
 ---
 
@@ -177,7 +177,7 @@ DSHN 采用 **双进程隔离（`:app` UI 进程 + `:runtime` 容器守护进程
 ┌─────────── :runtime 进程 (bxroot + Ubuntu 24.04 glibc) ──────────┐ ┌─ app_process ─┐
 │  specialUse 前台服务守护（单写锁 / 5s 看门狗 / 有界重启）          │ │ 后台虚拟屏代理  │
 │  ├─ 原生 ARM64 执行 + bxroot LD_PRELOAD 轻度路径映射               │ │ DisplayManager│
-│  ├─ Node 24.22.3 + pnpm 10.34.9 + DSH 0.2.2-rc.5 (`--profile acp`)│ │ ImageReader   │
+│  ├─ Node 24.22.3 + pnpm 10.34.9 + DSH 0.3.0-rc.4 (`--profile acp`)│ │ ImageReader   │
 │  ├─ dshn-session-bridge.mjs (--patch 注入，不改 DSH 源码)：        │ │ UiAutomation  │
 │  │    会话历史 / context.inspect / plugins.* / 斜杠命令 / 提问     │ │ InputManager  │
 │  └─ /opt/dshn/dshn-mcp-relay (393 KB 静态 musl，UDS 兜底)         │ └───────────────┘
@@ -222,7 +222,7 @@ DSHN_RC_KEY_PASSWORD=<key-password>
 
 ```bash
 ./gradlew :app:assembleRelease
-# 输出: app/build/outputs/apk/release/app-release.apk (dev.dshn.app, v0.4.0-rc.1)
+# 输出: app/build/outputs/apk/release/app-release.apk (dev.dshn.app, v0.4.0-rc.9)
 ```
 
 > 未配置 `DSHN_RC_*` 时，`devRelease` 自动回退至本机 debug keystore，便于 CI 与开发者快速编译；Alpha 分支 `preview/dsh-0.2.3-alpha.3` 使用完全独立的 `DSHN_ALPHA_*` 签名配置。

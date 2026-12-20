@@ -20,6 +20,9 @@ data object SettingsHomeRoute
 data object SettingsModelRoute
 
 @Serializable
+data object SettingsAgentsRoute
+
+@Serializable
 data object SettingsPermissionRoute
 
 @Serializable
@@ -63,6 +66,7 @@ fun NavGraphBuilder.settingsGraph(
                 vm = vm,
                 onBack = onBack,
                 onOpenModel = { navController.navigate(SettingsModelRoute) { launchSingleTop = true } },
+                onOpenAgents = { navController.navigate(SettingsAgentsRoute) { launchSingleTop = true } },
                 onOpenPermission = { navController.navigate(SettingsPermissionRoute) { launchSingleTop = true } },
                 onOpenPlugins = { navController.navigate(SettingsPluginsRoute) { launchSingleTop = true } },
                 onOpenDeviceBridge = onOpenDeviceBridge,
@@ -84,6 +88,17 @@ fun NavGraphBuilder.settingsGraph(
                 factory = settingsFactory
             )
             ModelSettingsScreen(vm = vm, onBack = onBack)
+        }
+
+        composable<SettingsAgentsRoute> { entry ->
+            val graphOwner = remember(entry) {
+                runCatching { navController.getBackStackEntry<SettingsGraph>() }.getOrDefault(entry)
+            }
+            val vm: SettingsViewModel = viewModel(
+                viewModelStoreOwner = graphOwner,
+                factory = settingsFactory
+            )
+            AgentSettingsScreen(vm = vm, onBack = onBack)
         }
 
         composable<SettingsPermissionRoute> { entry ->

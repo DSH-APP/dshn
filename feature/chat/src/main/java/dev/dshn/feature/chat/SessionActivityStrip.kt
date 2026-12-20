@@ -79,6 +79,13 @@ internal fun SessionActivityStrip(
 ) {
     val timing = currentMotionTiming()
     val visible = goal != null || todos.isNotEmpty()
+    // Preserve last non-empty state so exit animations collapse smoothly instead of flashing blank.
+    var lastGoal by remember { mutableStateOf<UiGoalState?>(null) }
+    var lastTodos by remember { mutableStateOf<List<UiTodoItem>>(emptyList()) }
+    if (goal != null) lastGoal = goal
+    if (todos.isNotEmpty()) lastTodos = todos
+    val shownGoal = if (visible) goal else (goal ?: lastGoal)
+    val shownTodos = if (visible) todos else todos.ifEmpty { lastTodos }
     val enterAnim = if (timing.reduce) {
         fadeIn(tween(timing.reducedFade(), easing = LinearEasing))
     } else {
@@ -105,18 +112,18 @@ internal fun SessionActivityStrip(
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (goal != null) {
+            if (shownGoal != null) {
                 GoalStatusCard(
-                    goal = goal,
+                    goal = shownGoal,
                     streaming = streaming,
                     onPause = { onControlGoal("pause") },
                     onResume = { onControlGoal("resume") },
                     onClear = { onControlGoal("clear") }
                 )
             }
-            if (todos.isNotEmpty()) {
+            if (shownTodos.isNotEmpty()) {
                 TodoTaskRailCard(
-                    todos = todos,
+                    todos = shownTodos,
                     streaming = streaming,
                     expandSpec = timing.tween(DshnMotion.Medium)
                 )

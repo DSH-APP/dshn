@@ -112,6 +112,15 @@ data class PluginRowInfo(
 )
 
 @Serializable
+data class PluginUiPanelInfo(
+    val id: String,
+    val title: String,
+    val entry: String,
+    val entryPath: String? = null,
+    val allowNetwork: Boolean = false
+)
+
+@Serializable
 data class PluginBundleInfo(
     val name: String,
     val displayName: String,
@@ -127,6 +136,7 @@ data class PluginBundleInfo(
     val listedByDefault: Boolean = true,
     val pluginCount: Int = 0,
     val plugins: List<PluginRowInfo> = emptyList(),
+    val uiPanels: List<PluginUiPanelInfo> = emptyList(),
     val errorCode: String? = null,
     val errorMessage: String? = null
 ) {

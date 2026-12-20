@@ -92,5 +92,12 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <activity
+            android:name=".viewer.PluginHtmlViewerActivity"
+            android:exported="false"
+            android:process=":webview"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/Theme.DSHN" />
     </application>
 </manifest>

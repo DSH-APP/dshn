@@ -158,4 +158,44 @@ class ContextAndPluginModelsTest {
         assertTrue(act.restartRequired)
         assertFalse(act.missingPnpm)
     }
+
+    @Test
+    fun parsePluginsListWithUiPanels() {
+        val raw = """
+            {
+              "ok": true,
+              "available": true,
+              "profile": "acp",
+              "bundles": [
+                {
+                  "name": "dsh-plugin-demo",
+                  "displayName": "Demo Plugin",
+                  "availability": "profile",
+                  "enabled": true,
+                  "installed": true,
+                  "removable": true,
+                  "uiPanels": [
+                    {
+                      "id": "dashboard",
+                      "title": "控制台",
+                      "entry": "dist/ui/index.html",
+                      "entryPath": "/root/.dsh/profiles/acp/node_modules/dsh-plugin-demo/dist/ui/index.html",
+                      "allowNetwork": false
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val list = BridgePayloadParsers.parsePluginsList(raw)
+        assertEquals(1, list.bundles.size)
+        val panels = list.bundles[0].uiPanels
+        assertEquals(1, panels.size)
+        assertEquals("dashboard", panels[0].id)
+        assertEquals("控制台", panels[0].title)
+        assertEquals("dist/ui/index.html", panels[0].entry)
+        assertEquals("/root/.dsh/profiles/acp/node_modules/dsh-plugin-demo/dist/ui/index.html", panels[0].entryPath)
+        assertFalse(panels[0].allowNetwork)
+    }
 }

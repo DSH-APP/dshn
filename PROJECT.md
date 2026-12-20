@@ -1,8 +1,8 @@
 # DSHN 项目文档
 
 > **DeepSeek Harness Native** —— 在 Android 上以原生 App 运行完整 DeepSeek Harness 智能体。
-> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.3.0-rc.1`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
-> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-13（`feat/rust-perf-engine` / **`v0.4.0-rc.6`** 升级内置 **`@deepseek-ai/dsh@0.3.0-rc.1`**，同步合入 Alpha 线 DNS 架构根治、云端/系统语音输入与朗读、重开对话历史图片、Git 插件导入与全量 60/120Hz 新 UI 动效库，并新增 DSH `0.3.0-rc.1` Plan Mode 一键切换、`DshnTaskRail` 实时任务清单与 `/goal` 目标横幅及 `pi-ai 1.9.0` 兼容对齐；完整保留 RC 线 Android 11–14 `clone3` SIGSYS 修复、`libbxroot-runtime.so`、无线 ADB STLS/mTLS 修复与 `tok/s` 测速）。
+> 默认免 ROOT（亦支持已 Root 设备的可选标准 `su` 授权）、免 Termux、开箱内置离线运行环境（Ubuntu `24.04.5` + Node `24.22.3` + `pnpm 10.34.9` + ACP Slim 裁剪版 DSH `0.3.0-rc.4`）、功能集成零 DSH 源码补丁（仅保留 1 处可自动跳过的 MIT `profile-resolution` 启动热优化）。双进程隔离 + Rust 原生性能核心 + O1–O5 优化 + RC/Alpha 双渠道独立签名共存。
+> 本文档是项目 living document：进度、架构、踩坑、剩余路线图。最后更新 2026-12-20（`feat/rust-perf-engine` / **`v0.4.0-rc.9`** 升级内置 **`@deepseek-ai/dsh@0.3.0-rc.4`**，完成 P1/P2 安全与体验修复（按开发者测试要求保留 `AdbArgvPolicy` P0 故意缺口）、落地可插拔 ACP Agent 配置体系与独立 `:webview` 进程本地 HTML / 插件面板预览器；完整保留 Plan Mode、`DshnTaskRail`、`/goal`、语音听写与朗读、DNS 桥、Android 11–14 `clone3` 修复、无线 ADB 与 `tok/s` 测速）。
 
 ---
 
@@ -49,10 +49,10 @@ DSH：Hello! It's great to meet you — how can I help today?
 | §7.1 integration-client（ACP） | 🟢 100% | 纯 Kotlin `AcpClient`：`initialize` / `session/new` / `session/resume` / `session/list` / `session/close` / `set_config_option` / `mcpServers` / `request_permission` / `badLines` 监测；stdout 内联有序投递 + 无界 `Channel` + `LargePayloadXfer` 消除长输出尾块截断 |
 | §7.2 session-history | 🟢 100% | 只增式 `--patch` Cordis 插件 `dshn-session-bridge.mjs`（UDS `/run/dshn-bridge/session-bridge.sock`）+ `SurfaceHistoryFold` + 会话绑定的 `FastChatHandoff` 有界拆包 + 归档与永久删除；损坏文件只读标记，不挪不改 |
 | §7.3 runtime-supervisor | 🟢 95% | 独立 `:runtime` 进程 `RuntimeService`（AIDL）+ `RuntimeSupervisor`：单写文件锁 + 孤儿 PID 清理 + stderr 环形日志 + 5s 看门狗 + 60s 内最多 3 次有界重启 + `TOOL_OUTCOME_UNKNOWN` + `@file:` 大负载传输 |
-| §7.4 env-manager | 🟢 90% | `EnvManager` + Rust `extractor.rs`：APK 内置离线包（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim DSH `0.2.2-rc.5`）零拷贝 SHA-256 事务解压（全路径符号链接越界防护）、`opt/dshn/` 同步、旧版 `.credentials.yaml` 迁移、两阶段 `~/.dsh` 快照与 `session.vN` 回滚兼容校验、容器自检（待补多版本目录切换与协议 `initialize` 升级冒烟） |
+| §7.4 env-manager | 🟢 90% | `EnvManager` + Rust `extractor.rs`：APK 内置离线包（Ubuntu `24.04.5` + Node `24.22.3` + ACP Slim DSH `0.3.0-rc.4`）零拷贝 SHA-256 事务解压（全路径符号链接越界防护）、`opt/dshn/` 同步、旧版 `.credentials.yaml` 迁移、两阶段 `~/.dsh` 快照与 `session.vN` 回滚兼容校验、容器自检（待补多版本目录切换与协议 `initialize` 升级冒烟） |
 | §7.5 device-bridge | 🟢 95% | `DeviceBridgeMcpServer`（UDS `device-mcp.sock` + 静态 Rust `dshn-mcp-relay`）：13 个固定工具默认全关；无障碍读屏/操控 + **Android 14+–17 后台虚拟屏（`DisplayManager` + `UiAutomation` + `InputManager` + Rust JPEG `jpeg-encoder 0.6.1` + 5 档可选分辨率 + 全动作 `allowed_once` 审计 + 250 ms 观测限频，已绕过 OriginOS `overlay_display_devices` 禁用限制）** + 无线 ADB（NSD/TLS/`tcpip 5555` + `AdbArgvPolicy`）+ 可选标准 `su` Root（`RootCommandPolicy`）+ `ConfirmationBroker` + `AuditLogger`（待补文件交换、通知/分享工具与 SPAKE2+ 配对） |
 | §7.6 app-ui | 🟢 100% | 对话优先的原生 Material 3 UI（11 模块）：首启向导（`SetupScreen`）→ 对话主页（`ChatScreen`，左侧抽屉按日期分组会话 + 搜索 + 归档/删除 + 插件管理入口、O(N) Markdown 渲染、思考/工具卡片、单行模型与思考强度下拉菜单、**交互式上下文与缓存命中率透视弹窗**）→ **插件管理页（`PluginsScreen`，16 内置包开关 / npm / GitHub / SAF 本地 `.tgz`·`.zip` 导入且安装前均弹权限确认框 + 256 MB 暂存上限与清理 / 一键装 `pnpm`）**、分组设置页、`DeviceBridgeScreen`（含实时虚拟屏预览与分辨率切换）、`TerminalScreen`、`DeviceLabScreen` |
-| §8 威胁模型/bind 集 | 🟢 100% | 仅 bind `/dev` `/proc` `/sys` 与 `0700` `files/bridge:/run/dshn-bridge`（可选显式工作区），禁用备份导出；`files/security/` 出 bind 集且 Root 全模式硬禁；UDS 权限 `0600`；ADB/Root 严苛 `argv` 白名单与逐次确认 |
+| §8 威胁模型/bind 集 | 🟢 100% | 仅 bind `/dev` `/proc` `/sys` 与 `0700` `files/bridge:/run/dshn-bridge`（可选显式工作区），禁用备份导出；`files/security/` 出 bind 集且 Root 全模式硬禁；UDS 权限 `0600`；ADB 高危命令黑名单（`AdbArgvPolicy`）与 Root 策略校验（`RootCommandPolicy`）+ 逐次确认；独立 `:webview` 进程虚拟域隔离预览本地 HTML / 插件面板 |
 | §9 保活 | 🟢 90% | `foregroundServiceType="specialUse"` + 轮次内 `PARTIAL_WAKE_LOCK` + 通知权限/电池白名单引导 + 幽灵进程 `device_config` 指引（含 Root 一键修复） |
 | §16 开源设施 | 🟢 95% | `LICENSE` (MIT)、`THIRD_PARTY_NOTICES.md`（含 Ubuntu GPL 源码要约、Node `24.22.3`、`jpeg-encoder 0.6.1` 与非官方商标声明）、`CHANGELOG.md`、中英双语 `README`、GitHub Actions CI（覆盖 JS 语法、Rust 单测、JVM 单测与 R8 `devRelease`，注：CI 不重新生成预编译 `.so`）、Issue/PR 模板；待正式 Release 签名（P3-6） |
 
@@ -67,7 +67,7 @@ DSH：Hello! It's great to meet you — how can I help today?
 
 DSHN 采用 **双进程隔离**（`:app` UI 进程与 `:runtime` 容器守护进程）和 **三层混合运行时**：
 - **Android Bionic 原生层**：Kotlin/Compose UI 与 Rust JNI 核心（`libdshn_core.so`）直接运行在 Android Bionic 上，**零翻译、零开销**。
-- **`bxroot` + Ubuntu 24.04 glibc 容器层**：Node 24、DSH `0.2.2-rc.5` 与 `node-pty` 以原生 ARM64 指令运行（**零指令集翻译**），仅文件系统路径映射经 `bxroot` 的 `LD_PRELOAD` 轻量拦截（远轻于 `proot` `ptrace`）。
+- **`bxroot` + Ubuntu 24.04 glibc 容器层**：Node 24、DSH `0.3.0-rc.4` 与 `node-pty` 以原生 ARM64 指令运行（**零指令集翻译**），仅文件系统路径映射经 `bxroot` 的 `LD_PRELOAD` 轻量拦截（远轻于 `proot` `ptrace`）。
 - **静态 musl 中继层**：`dshn-mcp-relay`（393 KB 静态 `aarch64-unknown-linux-musl`）零 libc 依赖，取代多余的 Node 24 V8 中继进程，直连宿主机 UDS。
 
 ```text
@@ -106,7 +106,7 @@ DSHN 采用 **双进程隔离**（`:app` UI 进程与 `:runtime` 容器守护进
 ### vendored 与内置运行时
 
 - `app/src/main/jniLibs/arm64-v8a/`：`bxroot` v0.2.5 运行时（见 `vendor/bxroot/PROVENANCE.md`）+ 预编译 `libdshn_core.so` + `libdshn_mcp_relay.so`
-- `app/src/main/assets/env/`：APK 内置离线 Ubuntu 24.04.5 + Node.js 24.22.3 + `@deepseek-ai/dsh@0.2.2-rc.5`（首启由 Rust `extractor.rs` 事务化校验解压至 `/data/data/dev.dshn.app/files/linux/ubuntu`，无需电脑手动 `adb push`）
+- `app/src/main/assets/env/`：APK 内置离线 Ubuntu 24.04.5 + Node.js 24.22.3 + `@deepseek-ai/dsh@0.3.0-rc.4`（首启由 Rust `extractor.rs` 事务化校验解压至 `/data/data/dev.dshn.app/files/linux/ubuntu`，无需电脑手动 `adb push`）
 
 ---
 
@@ -137,7 +137,7 @@ adb install -r app/build/outputs/apk/devRelease/app-devRelease.apk
 
 > **签名提醒**：`devRelease`（原 `stagingRelease`）开启了完整 R8 裁剪但仍使用本机调试密钥签名（`versionNameSuffix = "-dev"`），仅适合本机开发/测试装机；换机编译或切换至正式签名 `release` 前需先卸载旧包。
 
-APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2.2-rc.5`（ACP Slim，见 `vendor/env/PROVENANCE.md`），首次打开 App 后在向导中一键通过 Rust `extractor.rs` 事务化校验并离线解压就绪，**不再需要电脑 `adb push` rootfs**。若开发期加了 `-PdshnSkipBundledEnv=true`，仍可按设置页「手动准备步骤（ADB）」推送。
+APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.3.0-rc.4`（ACP Slim，见 `vendor/env/PROVENANCE.md`），首次打开 App 后在向导中一键通过 Rust `extractor.rs` 事务化校验并离线解压就绪，**不再需要电脑 `adb push` rootfs**。若开发期加了 `-PdshnSkipBundledEnv=true`，仍可按设置页「手动准备步骤（ADB）」推送。
 
 ### 4.4 凭据配置
 
@@ -193,11 +193,11 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 
 ## 6. 安全模型
 
-- **运行时审查**：bxroot / Ubuntu `24.04.5` / Node `24.22.3` / DSH `0.2.2-rc.5` 均来自官方源并做双重 SHA-256 校验（`vendor/bxroot/PROVENANCE.md`、`vendor/env/PROVENANCE.md`）。
+- **运行时审查**：bxroot / Ubuntu `24.04.5` / Node `24.22.3` / DSH `0.3.0-rc.4` 均来自官方源并做双重 SHA-256 校验（`vendor/bxroot/PROVENANCE.md`、`vendor/env/PROVENANCE.md`）。
 - **凭据隔离**：App 侧 API Key 密文（`secrets.enc`）、ADB 密钥（`adb_identity.enc`）、设置与审计日志（`audit.jsonl`）存放于容器 bind 集之外的 `files/security/`（AndroidKeyStore AES-256-GCM 加密，Root 全模式硬禁访问），源码零硬编码、不入 git；容器内 `root/.dsh/api_key`（`0600`）仅用于运行期注入 `DEEPSEEK_API_KEY`。
 - **最小 bind 集**：容器仅 bind `/dev` `/proc` `/sys` 与 `0700` `files/bridge:/run/dshn-bridge`（可选显式单个工作区），**不 bind `/sdcard`**。
 - **bxroot 非沙箱**：bxroot 是用户态兼容运行时，不是安全沙箱（上游明示）。agent 与 App 同 UID，威胁模型见设计 §8。
-- **已落地设备桥防护**：私有目录 `0600` UDS 传输（`device-mcp.sock` + 静态 Rust `dshn-mcp-relay`，替代 `127.0.0.1` TCP）、默认全关开关、高危操作 `ConfirmationBroker` 逐次确认、ADB (`AdbArgvPolicy`) 与 Root (`RootCommandPolicy`) 严格结构化 `argv` 白名单。
+- **已落地设备桥防护**：私有目录 `0600` UDS 传输（`device-mcp.sock` + 静态 Rust `dshn-mcp-relay`，兜底 HTTP MCP 鉴权）、默认全关开关、高危操作 `ConfirmationBroker` 逐次确认、ADB (`AdbArgvPolicy` 高危黑名单；开发者测试期按要求暂留 P0 缺口) 与 Root (`RootCommandPolicy`) 策略校验。
 
 ---
 
@@ -210,7 +210,7 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.2
 | **P2-1 设备桥 MCP server** | App 侧 MCP server（UDS 传输 + 容器内 stdio relay），经 ACP `mcpServers` 挂载 | DSH 能调用设备工具；UDS 文件权限=ACL |
 | **P2-2 无障碍能力** | 读屏结构化输出、点按、输入、滑动、截屏 | agent 能读屏并点按；Android 13+ 受限设置引导 |
 | **P2-3 虚拟屏** | ADB `overlay_display_devices` + 定向输入（先 spike） | spike 有结论（通过或降级无障碍全屏） |
-| **P2-4 ADB 通道** | 无线配对 + argv 白名单（非字符串匹配） | 白名单外命令 `[POLICY_BLOCKED]` |
+| **P2-4 ADB 通道** | 无线配对 + 高危黑名单策略（已切换，开发者测试期保留 P0 缺口） | 黑名单外正常调试命令直通 |
 | **P2-5 会话历史** | session-query MCP 导出历史，surface 投影渲染 | 历史会话可开可续；坏文件只读标记不挪 |
 | **P2-6 监督加固** | 看门狗 + 有界重启 + 单写者锁 + 独立 :runtime 进程 | 崩溃自动重启不丢已提交会话；无双写 |
 | **P2-7 保活** | 前台服务 specialUse + 幽灵进程引导 + 电池白名单 | 息屏长任务存活；划掉 App 验证 |

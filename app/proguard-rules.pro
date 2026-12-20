@@ -4,6 +4,7 @@
 # Android manifest entrypoints & services
 -keep class dev.dshn.app.DshnApplication { *; }
 -keep class dev.dshn.app.MainActivity { *; }
+-keep class dev.dshn.app.viewer.PluginHtmlViewerActivity { *; }
 -keep class dev.dshn.app.runtime.RuntimeService { *; }
 -keep class dev.dshn.app.bridge.DshnAccessibilityService { *; }
 

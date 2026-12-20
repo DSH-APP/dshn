@@ -7,6 +7,7 @@ import dev.dshn.app.acp.FastChatSourceMessage
 import dev.dshn.app.acp.PermissionOption
 import dev.dshn.app.acp.SurfaceHistoryFold
 import dev.dshn.app.data.AcpApprovalPolicy
+import dev.dshn.app.data.AgentProfile
 import dev.dshn.app.data.BannerAction
 import dev.dshn.app.data.DshContainerConfigSync
 import dev.dshn.app.data.SettingsStore
@@ -228,6 +229,29 @@ class RuntimeSessionCoordinator(
         return st == RuntimeLifecycleState.HEALTHY || st == RuntimeLifecycleState.DEGRADED
     }
 
+    private fun supportsSessionBridge(): Boolean =
+        settingsStore.activeAgentProfile().hasSessionBridge
+
+    fun switchActiveAgent(profileId: String) {
+        val target = settingsStore.allAgentProfiles().firstOrNull { it.id == profileId } ?: return
+        if (settingsStore.current().activeAgentProfileId == target.id && isRuntimeUsable()) return
+        settingsStore.update { it.copy(activeAgentProfileId = target.id, selectedSessionId = null) }
+        _activeSessionId.value = null
+        _activeSessionReadOnly.value = false
+        _sessionAttached.value = false
+        _messages.value = emptyList()
+        _configOptions.value = emptyList()
+        _slashCommands.value = emptyList()
+        _usageUsed.value = 0L
+        _usageSize.value = 0L
+        _contextInspect.value = null
+        _pluginsSnapshot.value = null
+        _sessions.value = emptyList()
+        clearSessionRuntimeState()
+        banner(t("正在切换到 ${target.name}…", "Switching to ${target.name}…"))
+        restartRuntime()
+    }
+
     fun resolveSessionDisplayLabel(sessionId: String?): String? {
         if (sessionId.isNullOrBlank()) return null
         val match = _sessions.value.firstOrNull { it.id == sessionId }
@@ -338,7 +362,7 @@ class RuntimeSessionCoordinator(
         scope.launch(Dispatchers.IO) {
             runCatching { settingsStore.ensureContainerConfigSynced() }
             runCatching { runtimeController.reloadSettings() }
-            if (isRuntimeUsable()) {
+            if (isRuntimeUsable() && supportsSessionBridge()) {
                 val providersJson = DshContainerConfigSync.buildPiAiProvidersJson(
                     providers = settingsStore.current().thirdPartyProviders,
                     thirdPartyApiKeys = settingsStore.getAllThirdPartyApiKeys()
@@ -1163,6 +1187,19 @@ class RuntimeSessionCoordinator(
         trailingPreservedMessages: List<UiChatMessage> = emptyList(),
         failOnCorrupt: Boolean = false
     ) {
+        if (!supportsSessionBridge()) {
+            _messages.value = listOf(
+                UiChatMessage(
+                    "hist-bridge-off",
+                    "system",
+                    t(
+                        "当前使用外部 ACP Agent（${settingsStore.activeAgentProfile().name}），不支持 DSH 历史记录桥接。",
+                        "External ACP agent (${settingsStore.activeAgentProfile().name}) does not expose the DSH history bridge."
+                    )
+                )
+            ) + trailingPreservedMessages
+            return
+        }
         val surface = runCatching { runtimeController.readSessionSurfaceFromBridge(sessionId) }.getOrNull()
         if (surface == null) {
             val fallback = UiChatMessage(
@@ -1342,6 +1379,10 @@ class RuntimeSessionCoordinator(
                             runtimeController.startRuntime()
                             waitForHealthyRuntime()
                         }
+                        if (!supportsSessionBridge()) {
+                            banner(t("当前外部 ACP Agent 不支持删除历史会话", "Session deletion requires the built-in DSH agent"))
+                            return@runCatching
+                        }
                         runtimeController.deleteSessionFromBridge(sessionId)
                         resumedMidStream.remove(sessionId)
                         streamingSessions.remove(sessionId)
@@ -1407,6 +1448,11 @@ class RuntimeSessionCoordinator(
             _sessionsError.value = null
             return
         }
+        if (!supportsSessionBridge()) {
+            _sessionsLoading.value = false
+            _sessionsError.value = null
+            return
+        }
         val gen = ++sessionsRefreshGen
         scope.launch {
             _sessionsLoading.value = true
@@ -1423,6 +1469,11 @@ class RuntimeSessionCoordinator(
     }
 
     private fun refreshSlashCommands(sessionId: String?) {
+        if (!supportsSessionBridge()) {
+            _slashCommands.value = emptyList()
+            clearSessionRuntimeState()
+            return
+        }
         scope.launch {
             runCatching {
                 runtimeController.listCommandsFromBridge(sessionId)
@@ -1443,7 +1494,7 @@ class RuntimeSessionCoordinator(
     }
 
     fun refreshSessionRuntimeState(sessionId: String? = _activeSessionId.value) {
-        if (!isRuntimeUsable()) return
+        if (!isRuntimeUsable() || !supportsSessionBridge()) return
         val targetSid = sessionId?.takeIf { it.isNotBlank() } ?: _activeSessionId.value
         val gen = ++sessionStateGen
         scope.launch {
@@ -1479,6 +1530,10 @@ class RuntimeSessionCoordinator(
 
     fun setPlanMode(active: Boolean) {
         val sid = _activeSessionId.value
+        if (!supportsSessionBridge()) {
+            banner(t("当前外部 ACP Agent 不支持 DSH 计划模式", "Plan Mode requires the built-in DSH agent"))
+            return
+        }
         if (!isRuntimeUsable() || sid.isNullOrBlank()) {
             banner(t("运行环境连接对话后才可切换计划模式", "Attach an active session before toggling Plan Mode"))
             return
@@ -1513,7 +1568,7 @@ class RuntimeSessionCoordinator(
 
     fun controlGoal(action: String) {
         val sid = _activeSessionId.value ?: return
-        if (!isRuntimeUsable()) return
+        if (!isRuntimeUsable() || !supportsSessionBridge()) return
         scope.launch {
             runCatching { runtimeController.controlGoalFromBridge(sid, action) }.onSuccess { res ->
                 if (sid != _activeSessionId.value) return@onSuccess
@@ -1566,6 +1621,11 @@ class RuntimeSessionCoordinator(
 
     fun inspectActiveContext() {
         val sid = _activeSessionId.value
+        if (!supportsSessionBridge()) {
+            _contextInspectLoading.value = false
+            _contextInspectError.value = t("当前外部 ACP Agent 不支持 DSH 上下文透视", "Context inspection requires the built-in DSH agent")
+            return
+        }
         if (!isRuntimeUsable()) {
             _contextInspectLoading.value = false
             _contextInspectError.value = t("运行环境未就绪，暂时无法读取上下文详情", "Runtime is not running; context details are unavailable")
@@ -1603,7 +1663,7 @@ class RuntimeSessionCoordinator(
      * output tokens are immediately reconciled with the measured stream duration (`tok/s`).
      */
     private fun refreshContextSpeedSilently(sessionId: String) {
-        if (!isRuntimeUsable() || sessionId.isBlank()) return
+        if (!isRuntimeUsable() || !supportsSessionBridge() || sessionId.isBlank()) return
         val gen = ++contextInspectGen
         scope.launch {
             val snap = runCatching { runtimeController.inspectContextFromBridge(sessionId) }.getOrNull()
@@ -1625,6 +1685,12 @@ class RuntimeSessionCoordinator(
     }
 
     fun refreshPlugins() {
+        if (!supportsSessionBridge()) {
+            _pluginsLoading.value = false
+            _pluginsSnapshot.value = null
+            _pluginsError.value = t("当前使用外部 ACP Agent，插件管理仅适用于内置 DSH", "Plugin management is only available for the built-in DSH agent")
+            return
+        }
         if (!isRuntimeUsable()) {
             _pluginsLoading.value = false
             _pluginsError.value = t("运行环境尚未启动，启动后即可管理 DSH 插件", "Start the runtime first to manage DSH plugins")

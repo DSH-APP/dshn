@@ -377,9 +377,17 @@ fun DeviceBridgeScreen(
                             } else {
                                 tr("本机无线调试", "On-device wireless ADB")
                             },
-                            subtitle = pairing.message.takeIf { it.isNotBlank() }
-                                ?: probe.summary.takeIf { it.isNotBlank() }
-                                ?: settings.lastAdbEndpoint?.let { tr("上次：$it", "Last: $it") },
+                            subtitle = when {
+                                probe.probing -> probe.summary.takeIf { it.isNotBlank() }
+                                pairing.stage == AdbPairingStage.SEARCHING ||
+                                    pairing.stage == AdbPairingStage.PAIRING_SERVICE_FOUND ||
+                                    pairing.stage == AdbPairingStage.PAIRING ||
+                                    pairing.stage == AdbPairingStage.CONNECTING -> pairing.message.takeIf { it.isNotBlank() }
+                                probe.authorized && probe.summary.isNotBlank() -> probe.summary
+                                else -> probe.summary.takeIf { it.isNotBlank() }
+                                    ?: pairing.message.takeIf { it.isNotBlank() }
+                                    ?: settings.lastAdbEndpoint?.let { tr("上次：$it", "Last: $it") }
+                            },
                             icon = Icons.Rounded.Cable,
                             iconTint = if (probe.isError || pairing.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             showChevron = false,
@@ -396,9 +404,9 @@ fun DeviceBridgeScreen(
                             Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (pairing.serviceRunning) {
                                     OutlinedButton(
@@ -427,7 +435,6 @@ fun DeviceBridgeScreen(
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                                     modifier = Modifier.testTag("bridge_open_dev_options")
                                 ) { Text(tr("开发者选项", "Dev options"), style = MaterialTheme.typography.labelMedium) }
-                                Spacer(Modifier.weight(1f))
                                 TextButton(
                                     onClick = { showManualPairing = !showManualPairing },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
@@ -481,8 +488,12 @@ fun DeviceBridgeScreen(
                                         enabled = !pairingBusy,
                                         modifier = Modifier.testTag("bridge_adb_pair_code_input")
                                     )
+                                    val pairEndpointValid = remember(pairingEndpointDraft) {
+                                        val (h, p) = parseHostPort(pairingEndpointDraft)
+                                        h.isNotEmpty() && p in 1..65535
+                                    }
                                     Button(
-                                        enabled = !pairingBusy && normalizeHostPortInput(pairingEndpointDraft).contains(':') && pairingCodeDraft.length >= 6,
+                                        enabled = !pairingBusy && pairEndpointValid && pairingCodeDraft.length >= 6,
                                         shape = DshnShape.S,
                                         onClick = {
                                             val (h, p) = parseHostPort(pairingEndpointDraft)
@@ -509,8 +520,12 @@ fun DeviceBridgeScreen(
                                     inputTestTag = "bridge_adb_endpoint_input",
                                     modifier = Modifier.weight(1f)
                                 )
+                                val connectEndpointValid = remember(endpointDraft) {
+                                    val (h, p) = parseHostPort(endpointDraft)
+                                    h.isNotEmpty() && p in 1..65535
+                                }
                                 FilledTonalButton(
-                                    enabled = normalizeHostPortInput(endpointDraft).contains(':') && !probe.probing,
+                                    enabled = connectEndpointValid && !probe.probing,
                                     shape = DshnShape.S,
                                     modifier = Modifier.testTag("bridge_adb_connect_button"),
                                     onClick = {
@@ -568,7 +583,7 @@ fun DeviceBridgeScreen(
                         else -> PillTone.NEUTRAL
                     }
                     val vdLabel = when {
-                        vdState.active -> "#${vdState.displayId}"
+                        vdState.active -> "#${vdState.displayId} · ${vdState.driver}"
                         vdState.starting -> tr("启动中…", "Starting…")
                         else -> tr("未启动", "Stopped")
                     }
@@ -576,7 +591,11 @@ fun DeviceBridgeScreen(
                         SettingsRow(
                             title = if (vdState.active) tr("虚拟屏运行中", "Virtual display active") else tr("独立离屏显示", "Off-screen display"),
                             subtitle = when {
-                                vdState.active -> "${vdState.width}×${vdState.height} @${vdState.dpi}dpi"
+                                vdState.active -> buildString {
+                                    append("${vdState.width}×${vdState.height} @${vdState.dpi}dpi")
+                                    append(if (vdState.rustEncoder) " · Rust JPEG" else " · Android JPEG")
+                                    if (vdState.topComponent.isNotBlank()) append("\n${vdState.topComponent}")
+                                }
                                 !vdState.lastError.isNullOrBlank() -> vdState.lastError
                                 else -> tr("不打扰主屏独立启动与操作应用", "Launch and interact with apps off-screen")
                             },
@@ -608,7 +627,13 @@ fun DeviceBridgeScreen(
                                         enabled = !vdState.starting && (settings.allowRootBridge || settings.allowAdbBridge),
                                         shape = DshnShape.S,
                                         onClick = { vm.openVirtualDisplay() }
-                                    ) { Text(tr("启动虚拟屏", "Start")) }
+                                    ) {
+                                        if (vdState.starting) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        Text(tr("启动虚拟屏", "Start"))
+                                    }
                                 } else {
                                     OutlinedButton(
                                         onClick = { vm.closeVirtualDisplay() },
@@ -863,8 +888,8 @@ fun DeviceBridgeScreen(
         ConfirmDialog(
             title = tr("关闭逐次确认？", "Turn off confirmations?"),
             text = tr(
-                "关闭后 DSH 执行屏幕点按、ADB 与 Root 操作将不再询问，可能带来误操作风险。",
-                "DSH will execute screen, ADB, and Root actions without prompting."
+                "关闭后，Agent 执行点按、输入、ADB 和 Root 等操作时将不再询问你。屏幕上的内容可能诱导智能体做出危险操作。",
+                "The agent will tap, type, and run ADB/Root commands without asking. On-screen content could trick the agent into harmful actions."
             ),
             confirmLabel = tr("仍然关闭", "Turn off"),
             destructive = true,
@@ -885,7 +910,10 @@ fun DeviceBridgeScreen(
     if (confirmCustomRoot) {
         ConfirmDialog(
             title = tr("允许自定义 Root 命令？", "Allow custom Root commands?"),
-            text = tr("DSH 可请求任意 Root 命令（高危分区命令仍被拦截），每条均需手动确认。", "DSH may request custom Root commands; each requires manual confirmation."),
+            text = tr(
+                "Agent 将可以请求执行任意 Root 命令（高危分区/系统命令仍会被拦截），每条都需要你手动确认。",
+                "The agent may request arbitrary Root commands (destructive partition/system commands stay blocked). Each one needs your approval."
+            ),
             confirmLabel = tr("允许", "Allow"),
             destructive = true,
             onConfirm = { vm.setRootPolicyMode(RootPolicyMode.CUSTOM_WITH_CONFIRM) },

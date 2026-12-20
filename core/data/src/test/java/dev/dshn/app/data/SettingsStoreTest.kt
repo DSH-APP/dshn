@@ -177,4 +177,43 @@ class SettingsStoreTest {
         val reloaded = SettingsStore(filesDir, xorCipher)
         assertTrue(reloaded.current().reduceMotion)
     }
+
+    @Test
+    fun agentProfilesPersistAndSecretsStayEncrypted() {
+        val filesDir = tmp.newFolder("files-agents")
+        val store = SettingsStore(filesDir, xorCipher)
+        assertEquals(AgentProfile.BUILTIN_DSH_ID, store.activeAgentProfile().id)
+        assertEquals(listOf(AgentProfile.BUILTIN_DSH), store.allAgentProfiles())
+
+        val codex = AgentProfile(
+            id = "agent-codex",
+            name = "Codex (ACP)",
+            kind = AgentRuntimeKind.CUSTOM_ACP_STDIO,
+            command = "/opt/node24/bin/npx",
+            args = listOf("-y", "@zed-industries/codex-acp"),
+            env = mapOf("LOG_LEVEL" to "info"),
+            secretEnvName = "OPENAI_API_KEY"
+        )
+        store.update {
+            it.copy(
+                activeAgentProfileId = codex.id,
+                customAgentProfiles = listOf(codex)
+            )
+        }
+        store.setAgentSecret(codex.id, "sk-codex-secret-987654")
+
+        val settingsJson = File(filesDir, "security/settings.json").readText(Charsets.UTF_8)
+        assertFalse(settingsJson.contains("sk-codex-secret-987654"))
+        val encBytes = File(filesDir, "security/agent_secrets.enc").readBytes()
+        assertFalse(String(encBytes, Charsets.UTF_8).contains("sk-codex-secret-987654"))
+
+        val reloaded = SettingsStore(filesDir, xorCipher)
+        assertEquals(codex, reloaded.activeAgentProfile())
+        assertEquals("sk-codex-secret-987654", reloaded.getAgentSecret(codex.id))
+        assertTrue(reloaded.agentSecretMasks.value.containsKey(codex.id))
+
+        reloaded.removeAgentSecret(codex.id)
+        assertEquals(null, reloaded.getAgentSecret(codex.id))
+        assertFalse(reloaded.agentSecretMasks.value.containsKey(codex.id))
+    }
 }

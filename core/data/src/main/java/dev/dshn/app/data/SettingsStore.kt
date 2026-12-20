@@ -115,7 +115,11 @@ data class AppSettings(
     /** Speech-to-text engine preference (AUTO prefers DeepSeek Cloud ASR with system fallback). */
     val asrMode: AsrMode = AsrMode.AUTO,
     /** In-app "reduce motion" preference: stops decorative loops and turns transitions into short fades (§8). */
-    val reduceMotion: Boolean = false
+    val reduceMotion: Boolean = false,
+    /** Active ACP agent profile ID; defaults to built-in DSH. */
+    val activeAgentProfileId: String = AgentProfile.BUILTIN_DSH_ID,
+    /** User-added custom ACP-compatible stdio agent profiles (e.g. Codex, Claude Code, Gemini CLI). */
+    val customAgentProfiles: List<AgentProfile> = emptyList()
 )
 
 /**
@@ -134,6 +138,7 @@ class SettingsStore(
     private val settingsFile = File(securityDir, "settings.json")
     private val secretsFile = File(securityDir, "secrets.enc")
     private val thirdPartyKeysFile = File(securityDir, "third_party_keys.enc")
+    private val agentSecretsFile = File(securityDir, "agent_secrets.enc")
     private val deepSeekAccountFile = File(securityDir, "deepseek_account.enc")
     private val deepSeekDeviceIdFile = File(securityDir, "deepseek_device_id")
     private val containerDshDir = File(rootFilesDir, "linux/ubuntu/root/.dsh")
@@ -153,6 +158,9 @@ class SettingsStore(
 
     private val _thirdPartyKeyMasks = MutableStateFlow(computeThirdPartyKeyMasks())
     val thirdPartyKeyMasks: StateFlow<Map<String, String>> = _thirdPartyKeyMasks.asStateFlow()
+
+    private val _agentSecretMasks = MutableStateFlow(computeAgentSecretMasks())
+    val agentSecretMasks: StateFlow<Map<String, String>> = _agentSecretMasks.asStateFlow()
 
     private val _hasConfiguredThirdPartyProvider = MutableStateFlow(computeHasConfiguredThirdParty())
     val hasConfiguredThirdPartyProvider: StateFlow<Boolean> = _hasConfiguredThirdPartyProvider.asStateFlow()
@@ -309,6 +317,31 @@ class SettingsStore(
             thirdPartyApiKeys = loadThirdPartyApiKeys()
         )
 
+    fun allAgentProfiles(): List<AgentProfile> =
+        resolveAllAgentProfiles(_settings.value.customAgentProfiles)
+
+    fun activeAgentProfile(): AgentProfile =
+        resolveActiveAgentProfile(_settings.value.activeAgentProfileId, _settings.value.customAgentProfiles)
+
+    fun getAgentSecret(profileId: String): String? =
+        loadAgentSecrets()[profileId]?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setAgentSecret(profileId: String, rawValue: String) {
+        val trimmed = rawValue.trim()
+        val current = loadAgentSecrets().toMutableMap()
+        if (trimmed.isEmpty()) {
+            current.remove(profileId)
+        } else {
+            current[profileId] = trimmed
+        }
+        saveAgentSecrets(current)
+        _agentSecretMasks.value = current.mapValues { (_, v) -> maskApiKey(v) }
+    }
+
+    fun removeAgentSecret(profileId: String) {
+        setAgentSecret(profileId, "")
+    }
+
     private fun refreshCredentialStates() {
         _hasConfiguredThirdPartyProvider.value = computeHasConfiguredThirdParty()
         _hasAnyModelCredential.value = computeHasAnyModelCredential()
@@ -325,6 +358,29 @@ class SettingsStore(
 
     private fun computeThirdPartyKeyMasks(): Map<String, String> =
         loadThirdPartyApiKeys().mapValues { (_, v) -> maskApiKey(v) }
+
+    private fun computeAgentSecretMasks(): Map<String, String> =
+        loadAgentSecrets().mapValues { (_, v) -> maskApiKey(v) }
+
+    private fun loadAgentSecrets(): Map<String, String> {
+        if (!agentSecretsFile.exists()) return emptyMap()
+        return runCatching {
+            val raw = String(cipher.decrypt(agentSecretsFile.readBytes()), Charsets.UTF_8)
+            json.decodeFromString<Map<String, String>>(raw)
+                .filterValues { it.isNotBlank() }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveAgentSecrets(map: Map<String, String>) {
+        ensureSecurityDir()
+        if (map.isEmpty()) {
+            if (agentSecretsFile.exists()) agentSecretsFile.delete()
+            return
+        }
+        val blob = cipher.encrypt(json.encodeToString(map).toByteArray(Charsets.UTF_8))
+        atomicWriteBytes(agentSecretsFile, blob)
+        setOwnerOnlyPermissions(agentSecretsFile)
+    }
 
     private fun loadThirdPartyApiKeys(): Map<String, String> {
         if (!thirdPartyKeysFile.exists()) return emptyMap()

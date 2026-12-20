@@ -110,7 +110,8 @@ fun StatusPill(
     text: String,
     tone: PillTone = PillTone.NEUTRAL,
     showDot: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null
 ) {
     val (bg, fg, dot) = toneColors(tone)
     Surface(color = bg, shape = DshnShape.Full, modifier = modifier) {
@@ -119,7 +120,9 @@ fun StatusPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (showDot) {
+            if (leading != null) {
+                leading()
+            } else if (showDot) {
                 Box(
                     modifier = Modifier
                         .size(7.dp)
@@ -158,25 +161,18 @@ fun ThemeQuickToggleButton(
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalDshnColors.current.isDark
-    val interactionSource = remember { MutableInteractionSource() }
-    IconButton(
-        onClick = { onToggle(isDark) },
-        interactionSource = interactionSource,
-        modifier = modifier
-            .pressFeedback(interactionSource = interactionSource, pressedScale = DshnMotion.PressScale, haptic = DshnHaptic.KeyTap)
-            .testTag("theme_quick_toggle")
-    ) {
-        Icon(
-            imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-            contentDescription = if (isDark) strings.themeLight else strings.themeDark
-        )
-    }
+    ThemeQuickToggleButton(
+        onToggle = onToggle,
+        modifier = modifier,
+        contentDescription = if (isDark) strings.themeLight else strings.themeDark
+    )
 }
 
 @Composable
 fun ThemeQuickToggleButton(
     onToggle: (currentlyDark: Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
 ) {
     val isDark = LocalDshnColors.current.isDark
     val interactionSource = remember { MutableInteractionSource() }
@@ -189,7 +185,8 @@ fun ThemeQuickToggleButton(
     ) {
         Icon(
             imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-            contentDescription = if (isDark) tr("切换到浅色", "Switch to light") else tr("切换到深色", "Switch to dark")
+            contentDescription = contentDescription
+                ?: if (isDark) tr("切换到浅色", "Switch to light") else tr("切换到深色", "Switch to dark")
         )
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.dshn.app.runtime.AcpApprovalGrantScope
 import dev.dshn.app.runtime.AcpPermissionApprovalStore
@@ -306,7 +308,8 @@ internal fun NewChatInDirDialog(
                     onValueChange = { dir = it },
                     label = tr("容器内路径", "Container path"),
                     placeholder = "/root",
-                    monospace = true
+                    monospace = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val presets = buildList {

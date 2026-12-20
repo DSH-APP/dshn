@@ -72,6 +72,13 @@ object AdbArgvPolicy {
         "--wipe_cache"
     )
 
+    private val POWER_INTENT_MARKERS = listOf(
+        "android.intent.action.reboot",
+        "android.intent.action.action_request_shutdown",
+        "com.android.internal.intent.action.request_shutdown",
+        "android.intent.action.action_shutdown"
+    )
+
     private val PROTECTED_PACKAGES = setOf(
         "dev.dshn.app",
         "dev.dshn.app.alpha",
@@ -199,6 +206,11 @@ object AdbArgvPolicy {
                 return "Factory-reset / data-wipe marker '$resetMarker' is blocked"
             }
         }
+        for (powerMarker in POWER_INTENT_MARKERS) {
+            if (lower.contains(powerMarker)) {
+                return "Power/shutdown intent marker '$powerMarker' is blocked"
+            }
+        }
         return null
     }
 
@@ -317,7 +329,12 @@ object AdbArgvPolicy {
             "am" -> validateAm(tokens)
             "cmd" -> validateCmd(tokens)
             "settings" -> validateSettings(tokens)
+            "content" -> validateContent(tokens)
             "kill", "killall", "pkill" -> validateKill(lowerCmd, tokens)
+            "run-as" -> validateRunAs(tokens)
+            "dpm" -> validateDpm(tokens)
+            "sm" -> validateSm(tokens)
+            "vdc" -> validateVdc(tokens)
             else -> null
         }
     }
@@ -339,6 +356,12 @@ object AdbArgvPolicy {
         }
         if (prop == "persist.sys.usb.config" && !value.contains("adb")) {
             return "Removing 'adb' from persist.sys.usb.config is blocked to prevent self-lockout"
+        }
+        if (prop == "sys.usb.config" && !value.contains("adb")) {
+            return "Removing 'adb' from sys.usb.config is blocked to prevent self-lockout"
+        }
+        if ((prop == "service.adb.tcp.port" || prop == "persist.adb.tcp.port") && value == "-1") {
+            return "Disabling ADB TCP port via '$prop=$value' is blocked to prevent self-lockout"
         }
         return null
     }
@@ -431,7 +454,7 @@ object AdbArgvPolicy {
 
     private fun validateAm(tokens: List<String>): String? {
         val sub = tokens.getOrNull(1)?.lowercase() ?: return null
-        if (sub == "force-stop" || sub == "kill" || sub == "crash") {
+        if (sub == "force-stop" || sub == "kill" || sub == "crash" || sub == "stop-app") {
             for (arg in tokens.drop(2)) {
                 if (!arg.startsWith("-") && isProtectedPackage(arg)) {
                     return "'am $sub $arg' targeting DSHN or core Android package is in ADB blacklist"
@@ -453,14 +476,17 @@ object AdbArgvPolicy {
         if (service == "power" && (action == "reboot" || action == "shutdown")) {
             return "'cmd power $action' is in ADB blacklist"
         }
-        if (service == "package" && action in setOf("uninstall", "clear", "disable", "disable-user", "disable-until-used", "suspend")) {
+        if (service == "device_policy" && action in setOf("wipe-data", "reset-password", "clear-freeze-period")) {
+            return "'cmd device_policy $action' is in ADB blacklist"
+        }
+        if (service == "package" && action in setOf("uninstall", "clear", "disable", "disable-user", "disable-until-used", "suspend", "hide")) {
             for (arg in tokens.drop(3)) {
                 if (!arg.startsWith("-") && isProtectedPackage(arg)) {
                     return "'cmd package $action $arg' targeting protected package is in ADB blacklist"
                 }
             }
         }
-        if (service == "activity" && action in setOf("force-stop", "kill", "crash")) {
+        if (service == "activity" && action in setOf("force-stop", "kill", "crash", "stop-app")) {
             for (arg in tokens.drop(3)) {
                 if (!arg.startsWith("-") && isProtectedPackage(arg)) {
                     return "'cmd activity $action $arg' targeting protected package is in ADB blacklist"
@@ -471,29 +497,131 @@ object AdbArgvPolicy {
     }
 
     private fun validateSettings(tokens: List<String>): String? {
-        val action = tokens.getOrNull(1)?.lowercase() ?: return null
-        val ns = tokens.getOrNull(2)?.lowercase() ?: return null
-        val key = tokens.getOrNull(3)?.lowercase() ?: return null
-        val value = tokens.getOrNull(4)?.lowercase()
+        val positional = extractSettingsPositionals(tokens.drop(1))
+        val action = positional.getOrNull(0)?.lowercase() ?: return null
+        val ns = positional.getOrNull(1)?.lowercase() ?: return null
+        val key = positional.getOrNull(2)?.lowercase() ?: return null
+        val value = positional.getOrNull(3)?.lowercase()
 
         val lockoutKeys = setOf("adb_enabled", "adb_wifi_enabled", "development_settings_enabled")
         if (ns == "global" && key in lockoutKeys) {
-            if (action == "delete" || (action == "put" && value == "0")) {
+            val disables = value != null && (value == "0" || value == "false" || value.isBlank() || value == "null" || value.toIntOrNull() == 0)
+            if (action == "delete" || action == "reset" || (action == "put" && disables)) {
                 return "Disabling '$key' via ADB is blocked to prevent self-lockout"
+            }
+        }
+        if (ns == "secure" && key == "enabled_accessibility_services") {
+            if (action == "delete" || action == "reset" || (action == "put" && (value.isNullOrBlank() || value == "null"))) {
+                return "Disabling '$key' via ADB is blocked to prevent accessibility self-lockout"
+            }
+        }
+        return null
+    }
+
+    private fun extractSettingsPositionals(args: List<String>): List<String> {
+        val result = mutableListOf<String>()
+        var i = 0
+        while (i < args.size) {
+            val a = args[i]
+            if (a == "--user" && i + 1 < args.size) {
+                i += 2
+                continue
+            }
+            if (a.startsWith("--user=")) {
+                i++
+                continue
+            }
+            if (a == "--default" || a == "--tag") {
+                i += if (a == "--tag" && i + 1 < args.size) 2 else 1
+                continue
+            }
+            result.add(a)
+            i++
+        }
+        return result
+    }
+
+    private fun validateContent(tokens: List<String>): String? {
+        val action = tokens.getOrNull(1)?.lowercase() ?: return null
+        if (action != "update" && action != "delete" && action != "insert") return null
+        val joined = tokens.drop(2).joinToString(" ").lowercase()
+        val targetsGlobalSettings = joined.contains("content://settings/global")
+        val targetsSecureSettings = joined.contains("content://settings/secure")
+        if (targetsGlobalSettings) {
+            val lockoutKeys = listOf("adb_enabled", "adb_wifi_enabled", "development_settings_enabled")
+            for (k in lockoutKeys) {
+                if (joined.contains(k)) {
+                    val setsOne = Regex("""value:[a-z]+:1(\s|$)""").containsMatchIn(joined)
+                    if (action == "delete" || !setsOne) {
+                        return "Mutating global setting '$k' via content provider is blocked to prevent self-lockout"
+                    }
+                }
+            }
+        }
+        if (targetsSecureSettings && joined.contains("enabled_accessibility_services")) {
+            if (action == "delete" || Regex("""value:[a-z]+:(\s|$|null)""").containsMatchIn(joined)) {
+                return "Clearing 'enabled_accessibility_services' via content provider is blocked to prevent self-lockout"
             }
         }
         return null
     }
 
     private fun validateKill(cmd: String, tokens: List<String>): String? {
-        val targets = tokens.drop(1).filter { !it.startsWith("-") || it == "-1" }
+        val rawArgs = tokens.drop(1)
+        val hasFullMatch = cmd == "pkill" && rawArgs.any { it == "-f" || (it.startsWith("-") && !it.startsWith("--") && 'f' in it) }
+        val afterDoubleDash = rawArgs.indexOf("--")
+        val targets = if (afterDoubleDash >= 0) {
+            rawArgs.drop(afterDoubleDash + 1)
+        } else {
+            rawArgs.filter { !it.startsWith("-") || it == "-1" }
+        }
         for (t in targets) {
-            if (t == "-1" || t == "1") {
+            val lower = t.lowercase()
+            if (t == "-1" || t == "1" || t == "0") {
                 return "'$cmd $t' (killing init or all processes) is in ADB blacklist"
             }
-            if (t.lowercase() in PROTECTED_PROCESS_NAMES) {
+            if (lower in PROTECTED_PROCESS_NAMES) {
                 return "'$cmd $t' targeting critical process is in ADB blacklist"
             }
+            if (cmd == "pkill" && hasFullMatch) {
+                val protectedSubstrings = listOf("dshn", "adbd", "zygote", "system_server", "systemui", "surfaceflinger", "servicemanager", "init")
+                if (protectedSubstrings.any { lower.contains(it) } || lower == "system") {
+                    return "'pkill -f $t' matching critical process pattern is in ADB blacklist"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun validateRunAs(tokens: List<String>): String? {
+        val pkg = tokens.getOrNull(1)?.trim()?.lowercase() ?: return null
+        if (pkg == "dev.dshn.app" || pkg == "dev.dshn.app.alpha") {
+            return "'run-as $pkg' targeting DSHN app sandbox is in ADB blacklist"
+        }
+        return null
+    }
+
+    private fun validateDpm(tokens: List<String>): String? {
+        val sub = tokens.getOrNull(1)?.lowercase() ?: return null
+        if (sub in setOf("wipe-data", "reset-password", "clear-freeze-period")) {
+            return "'dpm $sub' is in ADB blacklist"
+        }
+        return null
+    }
+
+    private fun validateSm(tokens: List<String>): String? {
+        val sub = tokens.getOrNull(1)?.lowercase() ?: return null
+        if (sub in setOf("format", "partition", "forget")) {
+            return "'sm $sub' is in ADB blacklist"
+        }
+        return null
+    }
+
+    private fun validateVdc(tokens: List<String>): String? {
+        val domain = tokens.getOrNull(1)?.lowercase() ?: return null
+        val action = tokens.getOrNull(2)?.lowercase()
+        if (domain == "cryptfs" || domain == "checkpoint" || (domain == "volume" && action == "format")) {
+            return "'vdc $domain${if (action != null) " $action" else ""}' is in ADB blacklist"
         }
         return null
     }
@@ -510,6 +638,7 @@ object AdbArgvPolicy {
         val buf = StringBuilder()
         var tokenStarted = false
         var expectingRedirTarget = false
+        var expectingInputRedirTarget = false
         var inSingle = false
         var inDouble = false
         var i = 0
@@ -522,6 +651,9 @@ object AdbArgvPolicy {
                 if (expectingRedirTarget) {
                     curRedirs.add(tok)
                     expectingRedirTarget = false
+                } else if (expectingInputRedirTarget) {
+                    // Consume input redirection target without shifting it into command tokens[0]
+                    expectingInputRedirTarget = false
                 } else {
                     curTokens.add(tok)
                 }
@@ -530,7 +662,7 @@ object AdbArgvPolicy {
 
         fun flushSegment(): String? {
             flushToken()
-            if (expectingRedirTarget) {
+            if (expectingRedirTarget || expectingInputRedirTarget) {
                 return "Missing redirection target in shell command"
             }
             if (curTokens.isNotEmpty() || curRedirs.isNotEmpty()) {
@@ -668,7 +800,7 @@ object AdbArgvPolicy {
                         return Result.failure(IllegalArgumentException("Heredoc / process substitution '<$next' is blocked in ADB shell pipeline"))
                     }
                     flushToken()
-                    // Input redirection `< file`: consume target as normal arg (checked by global markers)
+                    expectingInputRedirTarget = true
                     i++
                 }
                 else -> {
