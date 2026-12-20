@@ -1084,9 +1084,12 @@ class RuntimeSupervisor(
         val cmdline = runCatching {
             File("/proc/$pid/cmdline").readText(Charsets.UTF_8).replace('\u0000', ' ')
         }.getOrNull() ?: return
-        if (cmdline.contains("libbxroot") || cmdline.contains("/opt/node24/bin/dsh")) {
+        if (cmdline.contains("libbxroot") || cmdline.contains("/opt/node24/bin/dsh") || cmdline.contains("chroot")) {
             appendLog("[supervisor] Killing orphaned runtime pid=$pid")
             runCatching { Os.kill(pid, OsConstants.SIGKILL) }
+            if (launcher.requestedBackendMode() == ContainerBackendMode.ROOT_CHROOT) {
+                launcher.killChrootProcessQuietly(pid)
+            }
         }
     }
 

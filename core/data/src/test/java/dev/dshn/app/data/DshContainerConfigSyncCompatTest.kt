@@ -60,4 +60,44 @@ class DshContainerConfigSyncCompatTest {
             }
         }
     }
+
+    @Test
+    fun emitsCompactionHeadroomOverrideForSmallWindowsAndCustomReasoningEfforts() {
+        val local = listOf(
+            ThirdPartyProviderConfig(
+                id = "dshn-tp-local-llamacpp",
+                displayName = "Local",
+                baseUrl = "http://127.0.0.1:18080/v1",
+                enabled = true,
+                models = listOf(
+                    ThirdPartyModelEntry(
+                        id = "qwen4-35b-a3b-uncensored",
+                        contextWindow = 32_768,
+                        maxTokens = 4_096,
+                        supportsImage = true,
+                        supportsReasoning = true,
+                        reasoningEfforts = linkedMapOf(
+                            "off" to "none",
+                            "low" to "low",
+                            "high" to "high",
+                            "xhigh" to "xhigh"
+                        )
+                    ),
+                    ThirdPartyModelEntry(
+                        id = "large-128k",
+                        contextWindow = 128_000,
+                        maxTokens = 8_192
+                    )
+                )
+            )
+        )
+        val yaml = DshContainerConfigSync.renderProvidersPatchYaml(local, emptyMap(), hasOfficialApiKey = false, hasDeepSeekAccount = false)
+        assertTrue(yaml.contains("- id: compaction-basic"))
+        assertTrue(yaml.contains("model: \"qwen4-35b-a3b-uncensored\""))
+        assertTrue(yaml.contains("headroomTokens: 5734"))
+        assertFalse(yaml.contains("model: \"large-128k\"\n        headroomTokens"))
+        assertTrue(yaml.contains("off: \"none\""))
+        assertTrue(yaml.contains("xhigh: \"xhigh\""))
+        assertFalse(yaml.contains("medium: \"medium\""))
+    }
 }

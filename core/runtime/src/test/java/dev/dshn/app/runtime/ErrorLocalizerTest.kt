@@ -28,6 +28,14 @@ class ErrorLocalizerTest {
         assertTrue(ErrorLocalizer.localize("maximum context length exceeded", isZh = true).contains("上下文长度"))
         assertTrue(ErrorLocalizer.localize("DSHN_CHROOT_ERR: rootfs missing /bin/sh", isZh = true).contains("缺少 /bin/sh"))
         assertTrue(ErrorLocalizer.localize("Root chroot failed (exit=112)", isZh = true).contains("挂载失败"))
+        assertTrue(
+            ErrorLocalizer.localize("compaction-basic: reserves 4096 completion tokens and 65536 headroom tokens of its 32768-token context window, leaving no pressure budget", isZh = true)
+                .contains("headroomTokens")
+        )
+        assertTrue(
+            ErrorLocalizer.localize("reasoning_effort \"medium\" is not supported by the chat template", isZh = true)
+                .contains("reasoningEfforts")
+        )
     }
 
     @Test

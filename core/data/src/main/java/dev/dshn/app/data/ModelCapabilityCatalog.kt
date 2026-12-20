@@ -118,7 +118,7 @@ object ModelCapabilityCatalog {
             bare.contains("qwen") -> {
                 val isOmni = bare.contains("omni")
                 val isVl = isOmni || bare.contains("-vl") || bare.contains("vl-") || bare.endsWith("vl") || bare.contains("vision")
-                val isReason = bare.contains("qwq") || bare.contains("qwen3") || bare.contains("thinking")
+                val isReason = bare.contains("qwq") || bare.contains("qwen3") || bare.contains("qwen4") || bare.contains("thinking")
                 InferredModelDefaults(
                     contextWindow = 128_000,
                     maxTokens = 8_192,

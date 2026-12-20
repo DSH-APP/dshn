@@ -26,7 +26,12 @@ data class ThirdPartyModelEntry(
     /** Optional override for `compat.supportsDeveloperRole`; null auto-detects from Base URL. */
     val compatSupportsDeveloperRole: Boolean? = null,
     /** Whether gateway accepts OpenAI `store` field. Default false for third-party compatibility. */
-    val compatSupportsStore: Boolean = false
+    val compatSupportsStore: Boolean = false,
+    /**
+     * Optional exact DSH `reasoningEfforts` mapping (`off|minimal|low|medium|high|xhigh|max` -> wire value or `null` for `off`).
+     * When `null`, falls back to `{ off: null, low: "low", medium: "medium", high: "high" }` if [supportsReasoning] is true.
+     */
+    val reasoningEfforts: Map<String, String?>? = null
 )
 
 @Serializable

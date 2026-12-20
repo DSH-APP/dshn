@@ -140,6 +140,56 @@ object DshContainerConfigSync {
         "supportsLongCacheRetention"
     )
 
+    internal val DSH_THINKING_LEVELS: List<String> = listOf(
+        "off", "minimal", "low", "medium", "high", "xhigh", "max"
+    )
+
+    internal const val DSH_DEFAULT_COMPACTION_HEADROOM = 65_536
+    private const val DSH_DEFAULT_RETAIN_RATIO = 0.16
+
+    /**
+     * DSH 0.3 `compaction-basic` reserves `maxTokens + 65536` tokens by default, which rejects
+     * every 8K–64K local/third-party model with "leaving no pressure budget". Computes a safe
+     * per-model `headroomTokens` override whenever the default budget would fail.
+     */
+    fun computeCompactionHeadroomOverride(contextWindow: Int, maxTokens: Int): Int? {
+        val msgBudget = contextWindow - maxTokens
+        if (msgBudget <= 0) return null
+        val defaultRetain = (msgBudget * DSH_DEFAULT_RETAIN_RATIO).toInt()
+        val defaultPressure = msgBudget - DSH_DEFAULT_COMPACTION_HEADROOM
+        if (defaultPressure > defaultRetain) return null
+
+        val candidate = (msgBudget / 5).coerceIn(512, DSH_DEFAULT_COMPACTION_HEADROOM)
+        val maxSafeHeadroom = (msgBudget - defaultRetain - 256).coerceAtLeast(1)
+        return minOf(candidate, maxSafeHeadroom)
+    }
+
+    /**
+     * Resolves the validated DSH `reasoningEfforts` dict for a model entry, or `null` for a
+     * non-reasoning model (`reasoningEfforts: false`).
+     */
+    fun resolveEffectiveReasoningEfforts(entry: ThirdPartyModelEntry): Map<String, String?>? {
+        val custom = entry.reasoningEfforts
+        if (custom != null) {
+            val ordered = linkedMapOf<String, String?>()
+            for (level in DSH_THINKING_LEVELS) {
+                if (!custom.containsKey(level)) continue
+                val wire = custom[level]?.trim()?.takeIf { it.isNotEmpty() }
+                if (level == "off") {
+                    ordered[level] = wire
+                } else if (wire != null) {
+                    ordered[level] = wire
+                }
+            }
+            if (ordered.keys.any { it != "off" }) return ordered
+        }
+        return if (entry.supportsReasoning) {
+            linkedMapOf("off" to null, "low" to "low", "medium" to "medium", "high" to "high")
+        } else {
+            null
+        }
+    }
+
     /**
      * Resolves the default `acp` route written into `dshn-providers.patch.yml`:
      * - Official API key -> `deepseek` / `deepseek-flash` (vision-capable in DSH 0.2.3, whereas
@@ -217,23 +267,45 @@ object DshContainerConfigSync {
                         if (m.supportsImage) {
                             append("              - \"image\"\n")
                         }
-                        if (m.supportsReasoning) {
+                        val efforts = resolveEffectiveReasoningEfforts(m)
+                        if (efforts != null) {
                             append("            reasoningEfforts:\n")
-                            append("              off: null\n")
-                            append("              low: \"low\"\n")
-                            append("              medium: \"medium\"\n")
-                            append("              high: \"high\"\n")
+                            for ((lvl, wire) in efforts) {
+                                if (wire == null) {
+                                    append("              ").append(lvl).append(": null\n")
+                                } else {
+                                    append("              ").append(lvl).append(": ").append(yamlQuote(wire)).append('\n')
+                                }
+                            }
                         } else {
                             append("            reasoningEfforts: false\n")
                         }
                         append("            compat:\n")
                         append("              supportsStore: ").append(m.compatSupportsStore).append('\n')
                         append("              supportsDeveloperRole: ").append(devRole).append('\n')
-                        append("              supportsReasoningEffort: ").append(m.supportsReasoning).append('\n')
+                        append("              supportsReasoningEffort: ").append(efforts != null).append('\n')
                         append("              supportsUsageInStreaming: true\n")
                         append("              supportsFinishReason: true\n")
                         append("              maxTokensField: ").append(yamlQuote(maxTokField)).append('\n')
                         append("              supportsStrictMode: ").append(m.compatSupportsStrictMode).append('\n')
+                    }
+                }
+                val compactionPolicies = active.flatMap { p ->
+                    p.enabledModels().mapNotNull { m ->
+                        val ctxWin = ModelCapabilityCatalog.effectiveContextWindow(m)
+                        val maxTok = ModelCapabilityCatalog.effectiveMaxTokens(m)
+                        val headroom = computeCompactionHeadroomOverride(ctxWin, maxTok) ?: return@mapNotNull null
+                        Triple(p.id, m.id.trim(), headroom)
+                    }
+                }
+                if (compactionPolicies.isNotEmpty()) {
+                    append("- id: compaction-basic\n")
+                    append("  config:\n")
+                    append("    modelPolicies:\n")
+                    for ((providerId, modelId, headroom) in compactionPolicies) {
+                        append("      - provider: ").append(yamlQuote(providerId)).append('\n')
+                        append("        model: ").append(yamlQuote(modelId)).append('\n')
+                        append("        headroomTokens: ").append(headroom).append('\n')
                     }
                 }
             }
@@ -286,12 +358,12 @@ object DshContainerConfigSync {
                                         else listOf(JsonPrimitive("text"))
                                     )
                                 )
-                                if (m.supportsReasoning) {
+                                val efforts = resolveEffectiveReasoningEfforts(m)
+                                if (efforts != null) {
                                     put("reasoningEfforts", buildJsonObject {
-                                        put("off", JsonNull)
-                                        put("low", "low")
-                                        put("medium", "medium")
-                                        put("high", "high")
+                                        for ((lvl, wire) in efforts) {
+                                            if (wire == null) put(lvl, JsonNull) else put(lvl, wire)
+                                        }
                                     })
                                 } else {
                                     put("reasoningEfforts", false)
@@ -299,7 +371,7 @@ object DshContainerConfigSync {
                                 put("compat", buildJsonObject {
                                     put("supportsStore", m.compatSupportsStore)
                                     put("supportsDeveloperRole", devRole)
-                                    put("supportsReasoningEffort", m.supportsReasoning)
+                                    put("supportsReasoningEffort", efforts != null)
                                     put("supportsUsageInStreaming", true)
                                     put("supportsFinishReason", true)
                                     put("maxTokensField", maxTokField)

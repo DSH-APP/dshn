@@ -145,6 +145,14 @@ object ErrorLocalizer {
             lower.contains("enoent") || lower.contains("no such file or directory") ->
                 "找不到指定文件或可执行程序（ENOENT）$rawSuffix"
 
+            lower.contains("leaving no pressure budget") ||
+                lower.contains("leaving no message budget") ||
+                lower.contains("compaction-basic") && lower.contains("headroom") ->
+                "模型上下文窗口不足以容纳 DSH 压缩预留（默认预留 65536 headroomTokens），请更新至最新 DSHN 或调大模型上下文 / 调小 maxTokens$rawSuffix"
+
+            lower.contains("reasoning_effort") && lower.contains("not supported") ->
+                "当前模型不支持所选的推理强度档位（请检查该模型的 reasoningEfforts 支持列表）$rawSuffix"
+
             // Context / safety / concurrency
             lower.contains("maximum context length") ||
                 lower.contains("context_length") ||
