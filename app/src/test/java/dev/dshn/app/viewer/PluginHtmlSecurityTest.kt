@@ -91,6 +91,16 @@ class PluginHtmlSecurityTest {
         assertNull(PluginHtmlSecurity.resolveContainerHtmlTarget(rootfs, "/root/../etc/passwd.html"))
         assertNull(PluginHtmlSecurity.resolveContainerHtmlTarget(rootfs, "/root/files/security/leak.html"))
         assertNull(PluginHtmlSecurity.resolveContainerHtmlTarget(rootfs, "/root/reports/out.txt"))
+
+        val missing = PluginHtmlSecurity.resolveContainerHtmlTargetDetailed(rootfs, "/root/pelican-bicycle.html")
+        assertTrue(missing is HtmlTargetResolution.Failed)
+        assertEquals(HtmlTargetError.NOT_FOUND, (missing as HtmlTargetResolution.Failed).error)
+
+        val blocked = PluginHtmlSecurity.resolveContainerHtmlTargetDetailed(rootfs, "/etc/passwd.html")
+        assertEquals(HtmlTargetError.BLOCKED_SANDBOX, (blocked as HtmlTargetResolution.Failed).error)
+
+        val wrongExt = PluginHtmlSecurity.resolveContainerHtmlTargetDetailed(rootfs, "/root/reports/out.txt")
+        assertEquals(HtmlTargetError.UNSUPPORTED_EXTENSION, (wrongExt as HtmlTargetResolution.Failed).error)
     }
 
     @Test

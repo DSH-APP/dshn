@@ -385,7 +385,17 @@ class EnvManager(
                 if (hadExisting && backupOld.exists()) backupOld.renameTo(rootfs)
                 error("Failed to commit staged rootfs into ${rootfs.absolutePath}")
             }
-            if (backupOld.exists()) backupOld.deleteRecursively()
+            if (backupOld.exists()) {
+                // Preserve all user files and folders under /root (e.g. uploads/, *.html, projects,
+                // dotfiles) across bundled runtime upgrades and repairs via same-FS move.
+                runCatching {
+                    migrateUserRootHomeEntries(
+                        oldRootHome = File(backupOld, "root"),
+                        newRootHome = File(rootfs, "root")
+                    )
+                }
+                backupOld.deleteRecursively()
+            }
 
             val synced = ensureRuntimeAssets(force = true).copy(
                 bundledEnvVersion = bundle.bundleVersion,
@@ -427,15 +437,91 @@ class EnvManager(
         dst.mkdirs()
         val children = src.listFiles() ?: return
         for (child in children) {
-            if (child.name.endsWith(".lock")) continue
+            if (child.name.endsWith(".lock") || child.name.endsWith(".sock")) continue
             val target = File(dst, child.name)
-            if (child.isDirectory) {
+            val childPath = child.toPath()
+            if (java.nio.file.Files.isSymbolicLink(childPath)) {
+                val linkTarget = runCatching { java.nio.file.Files.readSymbolicLink(childPath).toString() }.getOrNull()
+                if (linkTarget != null) {
+                    runCatching { posixOps.symlink(linkTarget, target) }
+                }
+                continue
+            }
+            if (java.nio.file.Files.isDirectory(childPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 copyDirectoryPreservingAll(child, target)
-            } else {
+            } else if (java.nio.file.Files.isRegularFile(childPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 child.inputStream().use { input ->
                     FileOutputStream(target).use { out ->
                         input.copyTo(out)
                         out.fd.sync()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Migrates user-created files and directories from [oldRootHome] into [newRootHome] after a
+     * bundled runtime upgrade/repair swap. Uses O(1) same-filesystem `renameTo` when possible,
+     * skips `.dsh` (already preserved transactionally), `.dsh.bak-*` / `.dsh.restore-*`, system
+     * shell profiles (`.bashrc` / `.profile`), and Node's regenerable `.cache/dshn-v8`.
+     */
+    internal fun migrateUserRootHomeEntries(oldRootHome: File, newRootHome: File) {
+        if (!oldRootHome.exists() || !oldRootHome.isDirectory) return
+        newRootHome.mkdirs()
+        val children = oldRootHome.listFiles() ?: return
+        for (child in children) {
+            val name = child.name
+            if (name == ".dsh" ||
+                name == ".bashrc" ||
+                name == ".profile" ||
+                name.startsWith(".dsh.bak-") ||
+                name.startsWith(".dsh.restore-")
+            ) {
+                continue
+            }
+            if (name == ".cache" && child.isDirectory && !java.nio.file.Files.isSymbolicLink(child.toPath())) {
+                val newCache = File(newRootHome, ".cache").apply { mkdirs() }
+                child.listFiles()?.forEach { cacheEntry ->
+                    if (cacheEntry.name != "dshn-v8") {
+                        moveOrMergeEntry(cacheEntry, File(newCache, cacheEntry.name))
+                    }
+                }
+                continue
+            }
+            moveOrMergeEntry(child, File(newRootHome, name))
+        }
+    }
+
+    private fun moveOrMergeEntry(src: File, dst: File) {
+        val srcPath = src.toPath()
+        if (!dst.exists() && !java.nio.file.Files.isSymbolicLink(dst.toPath())) {
+            dst.parentFile?.mkdirs()
+            if (src.renameTo(dst)) return
+        }
+        if (java.nio.file.Files.isSymbolicLink(srcPath)) {
+            if (!dst.exists() && !java.nio.file.Files.isSymbolicLink(dst.toPath())) {
+                val linkTarget = runCatching { java.nio.file.Files.readSymbolicLink(srcPath).toString() }.getOrNull()
+                if (linkTarget != null) {
+                    runCatching { posixOps.symlink(linkTarget, dst) }
+                }
+            }
+            return
+        }
+        if (java.nio.file.Files.isDirectory(srcPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            dst.mkdirs()
+            src.listFiles()?.forEach { nested ->
+                moveOrMergeEntry(nested, File(dst, nested.name))
+            }
+        } else if (java.nio.file.Files.isRegularFile(srcPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (!dst.exists()) {
+                dst.parentFile?.mkdirs()
+                runCatching {
+                    src.inputStream().use { input ->
+                        FileOutputStream(dst).use { out ->
+                            input.copyTo(out)
+                            out.fd.sync()
+                        }
                     }
                 }
             }

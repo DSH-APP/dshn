@@ -128,6 +128,11 @@ class EnvManagerTest {
         val oldDsh = File(filesDir, "linux/ubuntu/root/.dsh/sessions").apply { mkdirs() }
         File(filesDir, "linux/ubuntu/root/.dsh/api_key").writeText("sk-preserve-on-reinstall")
         File(oldDsh, "existing.jsonl").writeText("""{"id":"keep"}""" + "\n")
+        File(filesDir, "linux/ubuntu/root/pelican-bicycle.html").writeText("<h1>pelican</h1>")
+        File(filesDir, "linux/ubuntu/root/uploads/doc.pdf").apply { parentFile!!.mkdirs(); writeText("pdf-data") }
+        File(filesDir, "linux/ubuntu/root/proj/app.js").apply { parentFile!!.mkdirs(); writeText("console.log(1)") }
+        File(filesDir, "linux/ubuntu/root/.cache/dshn-v8/stale.cache").apply { parentFile!!.mkdirs(); writeText("v8") }
+        File(filesDir, "linux/ubuntu/root/.cache/pip/wheel.whl").apply { parentFile!!.mkdirs(); writeText("whl") }
 
         val ubuntuTgz = buildSimpleTarGz(
             "bin/sh" to ("#!/bin/sh\n" to 0x1ED),
@@ -241,6 +246,11 @@ class EnvManagerTest {
         assertTrue(File(env.rootfs, "opt/dshn/dshn-session-bridge.mjs").exists())
         assertEquals("sk-preserve-on-reinstall", File(env.rootfs, "root/.dsh/api_key").readText())
         assertTrue(File(env.rootfs, "root/.dsh/sessions/existing.jsonl").exists())
+        assertEquals("<h1>pelican</h1>", File(env.rootfs, "root/pelican-bicycle.html").readText())
+        assertEquals("pdf-data", File(env.rootfs, "root/uploads/doc.pdf").readText())
+        assertEquals("console.log(1)", File(env.rootfs, "root/proj/app.js").readText())
+        assertEquals("whl", File(env.rootfs, "root/.cache/pip/wheel.whl").readText())
+        assertFalse(File(env.rootfs, "root/.cache/dshn-v8/stale.cache").exists())
     }
 
     @Test

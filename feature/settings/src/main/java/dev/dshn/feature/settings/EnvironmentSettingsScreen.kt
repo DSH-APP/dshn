@@ -478,8 +478,8 @@ fun EnvironmentSettingsScreen(
         ConfirmDialog(
             title = tr("修复内置运行环境？", "Repair bundled runtime?"),
             text = tr(
-                "将重新离线解压内置 Ubuntu + Node.js + DSH 镜像，对话记录与 API Key 自动保留。",
-                "Re-unpacks the bundled Ubuntu + Node.js + DSH image offline. Chats and API keys are preserved."
+                "将重新离线解压内置 Ubuntu + Node.js + DSH 镜像，对话记录、/root 用户文件与 API Key 自动保留。",
+                "Re-unpacks the bundled Ubuntu + Node.js + DSH image offline. Chats, /root user files, and API keys are preserved."
             ),
             confirmLabel = tr("开始修复", "Repair"),
             onConfirm = { vm.installBundledEnvironment(reinstall = true) },

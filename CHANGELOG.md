@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0-rc.14 (2026-12-26, feat/rust-perf-engine · DSH 0.3.0-rc.4)
+
+### Fixed — Preserve `/root/` User Files Across Runtime Upgrades & Localize HTML Viewer Errors
+- **Preserve `/root/` user files during bundled runtime upgrade/repair (`EnvManager.migrateUserRootHomeEntries`)**:
+  - Previously, upgrading the bundled runtime (or running "Repair bundled runtime") only preserved `/root/.dsh/` and deleted other user-created files inside `/root/` (such as generated `.html` previews, `uploads/`, and user projects).
+  - `EnvManager.installBundledEnvironment()` now migrates all non-`.dsh` user files and directories from old `/root/` into the upgraded rootfs via same-filesystem moves (skipping regenerable `.cache/dshn-v8` and system `.bashrc`/`.profile`), and makes `copyDirectoryPreservingAll` symlink-safe.
+- **Typed, localized HTML viewer diagnostics (`PluginHtmlSecurity`, `PluginHtmlViewerActivity`)**:
+  - Added `resolveContainerHtmlTargetDetailed()` distinguishing `NOT_FOUND`, `UNREADABLE`, `BLOCKED_SANDBOX`, `UNSUPPORTED_EXTENSION`, `NOT_A_FILE`, and `INVALID_PATH`, showing clear bilingual Chinese/English guidance instead of a generic English sandbox error when a referenced `.html` file no longer exists on disk.
+
 ## 0.4.0-rc.13 (2026-12-26, feat/rust-perf-engine · DSH 0.3.0-rc.4)
 
 ### Added — Storage & Data Management, `~/.dsh` Backup Export/Import, Container File Manager & Chat Markdown Export

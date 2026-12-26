@@ -106,7 +106,8 @@ class PluginHtmlViewerActivity : ComponentActivity() {
         val rootFilesDir = File(filesDir.absolutePath.replaceFirst("/data/user/0/", "/data/data/"))
         val rootfs = File(rootFilesDir, "linux/ubuntu")
         val extraWs = settings.extraWorkspaceBindHostPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-        val resolved = PluginHtmlSecurity.resolveContainerHtmlTarget(rootfs, containerPath, extraWs)
+        val resolution = PluginHtmlSecurity.resolveContainerHtmlTargetDetailed(rootfs, containerPath, extraWs)
+        val resolved = (resolution as? HtmlTargetResolution.Ready)?.let { it.panelRootDir to it.entryFile }
         val initialTitle = explicitTitle ?: containerPath.substringAfterLast('/').ifBlank { "HTML" }
 
         setContent {
@@ -132,12 +133,37 @@ class PluginHtmlViewerActivity : ComponentActivity() {
                 var jsEnabled by remember { mutableStateOf(true) }
                 var menuExpanded by remember { mutableStateOf(false) }
                 var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
-                var renderError by remember {
-                    mutableStateOf(
-                        if (resolved == null) {
-                            "Path is unavailable or outside allowed HTML sandbox: $containerPath"
-                        } else null
-                    )
+                val initialResolutionError = when (resolution) {
+                    is HtmlTargetResolution.Ready -> null
+                    is HtmlTargetResolution.Failed -> when (resolution.error) {
+                        HtmlTargetError.NOT_FOUND -> tr(
+                            "找不到该文件：${resolution.containerPath}\n\n文件可能已被删除，或在旧版升级运行环境时未保留。可让助手重新生成，或在「存储与数据管理 → 浏览容器文件」中查看。",
+                            "File not found: ${resolution.containerPath}\n\nIt may have been deleted or removed during an earlier runtime upgrade. Regenerate it or check Storage & data → Container files."
+                        )
+                        HtmlTargetError.UNREADABLE -> tr(
+                            "无权读取该文件：${resolution.containerPath}\n\n若文件由 Root chroot 进程创建，请重启或切换运行环境恢复文件属主后重试。",
+                            "File is not readable (permission denied): ${resolution.containerPath}"
+                        )
+                        HtmlTargetError.BLOCKED_SANDBOX -> tr(
+                            "路径超出允许的本地 HTML 沙箱范围或属于受保护文件：${resolution.containerPath}",
+                            "Path is outside the allowed HTML sandbox or points to a protected file: ${resolution.containerPath}"
+                        )
+                        HtmlTargetError.UNSUPPORTED_EXTENSION -> tr(
+                            "仅支持预览 .html / .htm 页面：${resolution.containerPath}",
+                            "Only .html / .htm files can be previewed: ${resolution.containerPath}"
+                        )
+                        HtmlTargetError.NOT_A_FILE -> tr(
+                            "目标路径不是普通文件：${resolution.containerPath}",
+                            "Target path is not a regular file: ${resolution.containerPath}"
+                        )
+                        HtmlTargetError.INVALID_PATH -> tr(
+                            "无效的容器路径：${resolution.containerPath}",
+                            "Invalid container path: ${resolution.containerPath}"
+                        )
+                    }
+                }
+                var renderError by remember(initialResolutionError) {
+                    mutableStateOf(initialResolutionError)
                 }
                 var reloadNonce by remember { mutableIntStateOf(0) }
 

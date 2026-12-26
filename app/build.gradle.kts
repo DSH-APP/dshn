@@ -38,9 +38,9 @@ android {
         applicationId = "dev.dshn.app"
         minSdk = 30
         targetSdk = 36
-        // Structured versionCode: MMmmppbb -> 0.4.0-rc.13 = 40013 (0.4.x RC track, disjoint from 0.5.x Alpha 500xx)
-        versionCode = 40013
-        versionName = "0.4.0-rc.13"
+        // Structured versionCode: MMmmppbb -> 0.4.0-rc.14 = 40014 (0.4.x RC track, disjoint from 0.5.x Alpha 500xx)
+        versionCode = 40014
+        versionName = "0.4.0-rc.14"
         manifestPlaceholders["dshnDeepLinkScheme"] = "dshn"
         resValue("string", "dshn_deep_link_scheme", "dshn")
         ndk { abiFilters += "arm64-v8a" }

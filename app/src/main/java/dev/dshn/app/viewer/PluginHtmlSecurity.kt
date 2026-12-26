@@ -11,6 +11,20 @@ enum class NavigationAction {
     BLOCK
 }
 
+enum class HtmlTargetError {
+    INVALID_PATH,
+    UNSUPPORTED_EXTENSION,
+    BLOCKED_SANDBOX,
+    NOT_FOUND,
+    NOT_A_FILE,
+    UNREADABLE
+}
+
+sealed interface HtmlTargetResolution {
+    data class Ready(val panelRootDir: File, val entryFile: File) : HtmlTargetResolution
+    data class Failed(val error: HtmlTargetError, val containerPath: String) : HtmlTargetResolution
+}
+
 /**
  * Pure-JVM security helpers for [PluginHtmlViewerActivity].
  *
@@ -104,14 +118,35 @@ object PluginHtmlSecurity {
         rootfs: File,
         containerPath: String,
         extraWorkspaceHostDir: File? = null
-    ): Pair<File, File>? {
+    ): Pair<File, File>? = when (val res = resolveContainerHtmlTargetDetailed(rootfs, containerPath, extraWorkspaceHostDir)) {
+        is HtmlTargetResolution.Ready -> res.panelRootDir to res.entryFile
+        is HtmlTargetResolution.Failed -> null
+    }
+
+    /**
+     * Same confinement rules as [resolveContainerHtmlTarget], returning a typed failure reason so
+     * the viewer UI can distinguish missing files from sandbox rejections or permission errors.
+     */
+    fun resolveContainerHtmlTargetDetailed(
+        rootfs: File,
+        containerPath: String,
+        extraWorkspaceHostDir: File? = null
+    ): HtmlTargetResolution {
         val raw = containerPath.trim().removePrefix("file://").replace('\\', '/')
-        if (!raw.startsWith("/") || raw.indexOf('\u0000') >= 0) return null
+        if (!raw.startsWith("/") || raw.indexOf('\u0000') >= 0) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.INVALID_PATH, containerPath)
+        }
         val lowerRaw = raw.lowercase()
-        if (!lowerRaw.endsWith(".html") && !lowerRaw.endsWith(".htm")) return null
-        if (containsProtectedMarker(raw)) return null
+        if (!lowerRaw.endsWith(".html") && !lowerRaw.endsWith(".htm")) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.UNSUPPORTED_EXTENSION, raw)
+        }
+        if (containsProtectedMarker(raw)) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
+        }
         val segments = raw.split('/').filter { it.isNotEmpty() }
-        if (segments.any { it == ".." }) return null
+        if (segments.any { it == ".." }) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
+        }
 
         val (allowedRoot, hostTarget) = when {
             raw.startsWith("/root/") -> {
@@ -123,16 +158,35 @@ object PluginHtmlSecurity {
                 val rel = raw.removePrefix("/mnt/workspace/")
                 ws to File(ws, rel)
             }
-            else -> return null
+            else -> return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
         }
 
-        val canonicalAllowed = runCatching { allowedRoot.canonicalFile }.getOrNull() ?: return null
-        val canonicalTarget = runCatching { hostTarget.canonicalFile }.getOrNull() ?: return null
-        if (!isSameOrInside(canonicalAllowed, canonicalTarget)) return null
-        if (containsProtectedMarker(canonicalTarget.path)) return null
-        if (!canonicalTarget.isFile) return null
-        val panelRoot = canonicalTarget.parentFile ?: return null
-        return panelRoot to canonicalTarget
+        val canonicalAllowed = runCatching { allowedRoot.canonicalFile }.getOrNull()
+            ?: return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
+        val isSymlink = runCatching { java.nio.file.Files.isSymbolicLink(hostTarget.toPath()) }.getOrDefault(false)
+        if (!hostTarget.exists() && !isSymlink) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.NOT_FOUND, raw)
+        }
+        val canonicalTarget = runCatching { hostTarget.canonicalFile }.getOrNull()
+            ?: return HtmlTargetResolution.Failed(HtmlTargetError.NOT_FOUND, raw)
+        if (!isSameOrInside(canonicalAllowed, canonicalTarget)) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
+        }
+        if (containsProtectedMarker(canonicalTarget.path)) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.BLOCKED_SANDBOX, raw)
+        }
+        if (!canonicalTarget.exists()) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.NOT_FOUND, raw)
+        }
+        if (!canonicalTarget.isFile) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.NOT_A_FILE, raw)
+        }
+        if (!canonicalTarget.canRead()) {
+            return HtmlTargetResolution.Failed(HtmlTargetError.UNREADABLE, raw)
+        }
+        val panelRoot = canonicalTarget.parentFile
+            ?: return HtmlTargetResolution.Failed(HtmlTargetError.INVALID_PATH, raw)
+        return HtmlTargetResolution.Ready(panelRoot, canonicalTarget)
     }
 
     fun isSameOrInside(root: File, target: File): Boolean {
