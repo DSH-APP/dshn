@@ -444,11 +444,12 @@ class EnvManager(
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
     private val rootFilesDir = File(filesDir.absolutePath.replaceFirst("/data/user/0/", "/data/data/"))
+    val appFilesDir: File get() = rootFilesDir
     val rootfs: File = File(rootFilesDir, "linux/ubuntu")
     val envDir: File = File(rootFilesDir, "env")
     val snapshotsDir: File = File(envDir, "snapshots")
     private val manifestFile = File(envDir, "env-manifest.json")
-    private val dshStateDir = File(rootfs, "root/.dsh")
+    val dshStateDir: File = File(rootfs, "root/.dsh")
 
     @Volatile
     private var envInitialized: Boolean = false
@@ -861,24 +862,42 @@ class EnvManager(
     fun restoreSnapshot(snapshotId: String): Result<EnvSnapshotInfo> = runCatching {
         ensureEnvInitialized()
         recoverInterruptedTransaction()
+        requireSafeSnapshotId(snapshotId)
         val snapDir = File(snapshotsDir, snapshotId)
         val snapData = File(snapDir, "dsh-data")
         require(snapData.exists() && snapData.isDirectory) { "Snapshot not found: $snapshotId" }
 
         val meta = json.decodeFromString<EnvSnapshotInfo>(File(snapDir, "snapshot.meta.json").readText(Charsets.UTF_8))
-        validateSnapshotCompatibility(snapData)
+        replaceDshStateAtomically(snapData).getOrThrow()
+        meta
+    }
+
+    /**
+     * Replaces live `/root/.dsh` with [sourceDataDir] using pre-swap compatibility verification,
+     * credential preservation (`api_key`, `.credentials.yaml`, `dshn-providers.patch.yml`), and a
+     * two-phase rename backed by `env-manifest.json`'s crash-recovery journal.
+     *
+     * Returns the count of top-level session entries in the restored directory.
+     */
+    fun replaceDshStateAtomically(sourceDataDir: File): Result<Int> = runCatching {
+        ensureEnvInitialized()
+        recoverInterruptedTransaction()
+        require(sourceDataDir.exists() && sourceDataDir.isDirectory) {
+            "Source data directory does not exist: ${sourceDataDir.absolutePath}"
+        }
+        validateSnapshotCompatibility(sourceDataDir)
 
         // Preserve existing api_key, .credentials.yaml, and dshn-providers.patch.yml on live root/.dsh during restore
         val preservedSecretFiles = listOf("api_key", ".credentials.yaml", "dshn-providers.patch.yml")
             .mapNotNull { name ->
                 val f = File(dshStateDir, name)
-                if (f.exists()) name to f.readBytes() else null
+                if (f.exists() && f.isFile) name to f.readBytes() else null
             }
 
         val stagedRestore = File(rootfs, "root/.dsh.restore-${System.currentTimeMillis()}")
         val backupDir = File(rootfs, "root/.dsh.bak-${System.currentTimeMillis()}")
         if (stagedRestore.exists()) stagedRestore.deleteRecursively()
-        copyDirectoryExcludingSecrets(snapData, stagedRestore)
+        copyDirectoryExcludingSecrets(sourceDataDir, stagedRestore)
         for ((name, bytes) in preservedSecretFiles) {
             val restored = File(stagedRestore, name)
             writeFsyncAtomic(restored, bytes)
@@ -904,7 +923,62 @@ class EnvManager(
         }
         backupDir.deleteRecursively()
         saveManifest(currentManifest.copy(pendingSnapshotRestore = null, pendingBackupDir = null))
-        meta
+        val sessionsDir = File(dshStateDir, "sessions")
+        sessionsDir.listFiles()?.count { !it.name.startsWith(".") } ?: 0
+    }
+
+    /** Deletes a single stored snapshot directory and returns freed bytes. */
+    fun deleteSnapshot(snapshotId: String): Result<Long> = runCatching {
+        ensureEnvInitialized()
+        requireSafeSnapshotId(snapshotId)
+        val snapDir = File(snapshotsDir, snapshotId)
+        require(snapDir.exists() && snapDir.isDirectory) { "Snapshot not found: $snapshotId" }
+        val canonicalParent = snapshotsDir.canonicalFile
+        val canonicalSnap = snapDir.canonicalFile
+        require(canonicalSnap.path.startsWith(canonicalParent.path + File.separator)) {
+            "Snapshot path escaped snapshots directory"
+        }
+        val bytes = computeSizeNoFollow(snapDir)
+        check(snapDir.deleteRecursively()) { "Failed to delete snapshot: $snapshotId" }
+        bytes
+    }
+
+    /** Deletes older snapshots keeping the newest [keepLatest] snapshots. Returns `(removedCount, freedBytes)`. */
+    fun pruneSnapshots(keepLatest: Int = 1): Result<Pair<Int, Long>> = runCatching {
+        ensureEnvInitialized()
+        val keep = keepLatest.coerceAtLeast(0)
+        val all = listSnapshots()
+        if (all.size <= keep) return@runCatching 0 to 0L
+        var removed = 0
+        var freed = 0L
+        for (snap in all.drop(keep)) {
+            val res = deleteSnapshot(snap.id)
+            res.onSuccess { bytes ->
+                removed++
+                freed += bytes
+            }
+        }
+        removed to freed
+    }
+
+    private fun requireSafeSnapshotId(snapshotId: String) {
+        val clean = snapshotId.trim()
+        require(
+            clean.isNotEmpty() &&
+                !clean.contains('/') &&
+                !clean.contains('\\') &&
+                !clean.contains("..") &&
+                !clean.endsWith(".staging")
+        ) { "Invalid snapshot id: $snapshotId" }
+    }
+
+    private fun computeSizeNoFollow(file: File): Long {
+        val path = file.toPath()
+        if (java.nio.file.Files.isSymbolicLink(path)) return 0L
+        if (java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return file.listFiles()?.sumOf { computeSizeNoFollow(it) } ?: 0L
+        }
+        return if (file.isFile) file.length() else 0L
     }
 
     /**
@@ -1145,11 +1219,26 @@ class EnvManager(
         dst.mkdirs()
         val children = src.listFiles() ?: return
         for (child in children) {
-            if (child.name == "api_key" || child.name == ".credentials.yaml" || child.name.endsWith(".lock")) continue
+            if (child.name == "api_key" ||
+                child.name == ".credentials.yaml" ||
+                child.name == "dshn-providers.patch.yml" ||
+                child.name.endsWith(".lock") ||
+                child.name.endsWith(".sock")
+            ) {
+                continue
+            }
             val target = File(dst, child.name)
-            if (child.isDirectory) {
+            val childPath = child.toPath()
+            if (java.nio.file.Files.isSymbolicLink(childPath)) {
+                val linkTarget = runCatching { java.nio.file.Files.readSymbolicLink(childPath).toString() }.getOrNull()
+                if (linkTarget != null && !linkTarget.startsWith("/")) {
+                    runCatching { posixOps.symlink(linkTarget, target) }
+                }
+                continue
+            }
+            if (java.nio.file.Files.isDirectory(childPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 copyDirectoryExcludingSecrets(child, target)
-            } else {
+            } else if (java.nio.file.Files.isRegularFile(childPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 child.inputStream().use { input ->
                     FileOutputStream(target).use { out ->
                         input.copyTo(out)

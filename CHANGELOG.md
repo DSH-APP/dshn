@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0-rc.13 (2026-12-26, feat/rust-perf-engine · DSH 0.3.0-rc.4)
+
+### Added — Storage & Data Management, `~/.dsh` Backup Export/Import, Container File Manager & Chat Markdown Export
+- **Storage & Data Management (`SettingsStorageRoute`, `StorageSettingsScreen`, `DshnStorageManager`, `StorageViewModel`)**:
+  - Added a dedicated **Settings → Storage & data** screen with real no-symlink-following disk usage breakdown (Runtime environment, `~/.dsh` chats & config, `/root` workspace & `uploads/`, per-snapshot sizes, local plugin staging, temporary/V8 caches, logs, and device free space) rendered with a multi-segment summary card.
+  - Added safe one-tap cleanup for temporary/V8 caches, unreferenced local plugin staging (preserving active local plugins), `<cwd>/uploads/` (with confirmation), plus individual snapshot deletion (`EnvManager.deleteSnapshot`) and old-snapshot pruning (`EnvManager.pruneSnapshots`) available in both Storage and Runtime Environment screens.
+- **`~/.dsh` Backup Export & Transactional Import (`TarGzArchiver`, `DshnStorageManager`, `EnvManager`)**:
+  - Added pure-Kotlin streaming POSIX USTAR/PAX `.tar.gz` archiving (`TarGzArchiver`, UTF-8 and >100-byte path safe) for SAF export (`CreateDocument`) of `~/.dsh`, automatically excluding credentials (`api_key`, `.credentials.yaml`, `dshn-providers.patch.yml`, `*.enc`, `*.lock`, `*.sock`).
+  - Added SAF `.tar.gz` import (`OpenDocument`, supports both DSHN backups and raw `~/.dsh` archives) with 512 MB compressed / 1 GB extracted / 60,000 entry caps, symlink escape & credential stripping, `validateSnapshotCompatibility` version checks, automatic `pre-import` safety snapshot creation, and atomic two-phase swap (`EnvManager.replaceDshStateAtomically`) preserving existing local credentials.
+- **Confined Container File Manager (`SettingsFileManagerRoute`, `ContainerFileManagerScreen`, `ContainerFileManager`)**:
+  - Browse and manage `/root`, `uploads/`, and mounted `/mnt/workspace` (strict canonical confinement; hides and blocks all DSHN security/credential files and out-of-root symlinks; no-follow recursive delete).
+  - Supports folder creation, rename, delete, filename filtering, sorting, hidden-file toggle, multi-file SAF import from phone, SAF export to phone, system sharing via cache-staged `FileProvider` (`cache/share-exports/`, zero new Manifest permissions), and one-tap local `.html`/`.htm` preview via the isolated `:webview` viewer.
+- **Single-Chat Markdown Export (`ChatMarkdownExporter`, `SessionDrawer`, `ChatScreen`)**:
+  - Added **Export chat (Markdown)** to every conversation's overflow menu in `SessionDrawer` (works for active and historical sessions via `SurfaceHistoryFold`), with choices to save `.md` via SAF or share via Android's share sheet.
+
 ## 0.4.0-rc.6 (2026-12-13, feat/rust-perf-engine · DSH 0.3.0-rc.1)
 
 ### Upgraded — `@deepseek-ai/dsh@0.3.0-rc.1` Runtime, UI & Feature Alignment

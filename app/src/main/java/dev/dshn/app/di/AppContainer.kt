@@ -28,6 +28,7 @@ import dev.dshn.feature.bridge.DeviceBridgeViewModel
 import dev.dshn.feature.chat.ChatViewModel
 import dev.dshn.feature.settings.EnvironmentDiagnosticsViewModel
 import dev.dshn.feature.settings.SettingsViewModel
+import dev.dshn.feature.settings.StorageViewModel
 import dev.dshn.feature.setup.SetupViewModel
 import dev.dshn.feature.setup.shouldRequireInitialSetup
 import dev.dshn.feature.terminal.TerminalViewModel
@@ -214,6 +215,21 @@ class AppContainer(application: Application) {
             environmentCoordinator = environmentCoordinator,
             runtimeSessionCoordinator = runtimeSessionCoordinator,
             rootAuthManager = rootAuthManager,
+            auditLogger = auditLogger,
+            clipboardHelper = clipboardHelper,
+            statusBannerBus = statusBannerBus,
+            cacheDir = application.cacheDir
+        )
+    }
+
+    val storageViewModelFactory: ViewModelProvider.Factory by lazy {
+        StorageViewModel.Factory(
+            settingsStore = settingsStore,
+            containerLauncher = containerLauncher,
+            terminalPty = terminalPty,
+            envManager = envManager,
+            environmentCoordinator = environmentCoordinator,
+            runtimeSessionCoordinator = runtimeSessionCoordinator,
             auditLogger = auditLogger,
             clipboardHelper = clipboardHelper,
             statusBannerBus = statusBannerBus,

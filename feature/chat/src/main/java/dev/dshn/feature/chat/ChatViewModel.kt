@@ -13,8 +13,10 @@ import dev.dshn.app.data.ClipboardHelper
 import dev.dshn.app.data.SettingsStore
 import dev.dshn.app.data.StatusBannerBus
 import dev.dshn.app.runtime.AsrEngine
+import dev.dshn.app.runtime.ChatMarkdownExporter
 import dev.dshn.app.runtime.ContainerUploads
 import dev.dshn.app.runtime.ContextInspectSnapshot
+import dev.dshn.app.runtime.DshnStorageManager
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.EnvManifest
 import dev.dshn.app.runtime.EnvironmentCoordinator
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class ChatViewModel(
@@ -325,6 +328,94 @@ class ChatViewModel(
         runtimeSessionCoordinator.setSessionArchived(sessionId, archived)
 
     fun deleteSession(sessionId: String) = runtimeSessionCoordinator.deleteSession(sessionId)
+
+    fun exportSessionMarkdownToUri(context: Context, session: SessionSummaryItem, targetUri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            runtimeSessionCoordinator.exportSessionMarkdown(
+                sessionId = session.id,
+                title = session.title,
+                cwd = session.cwd
+            ).fold(
+                onSuccess = { markdown ->
+                    val writeRes = runCatching {
+                        val out = appContext.contentResolver.openOutputStream(targetUri)
+                            ?: error("无法写入目标文件")
+                        out.use { stream ->
+                            stream.write(markdown.toByteArray(Charsets.UTF_8))
+                            stream.flush()
+                        }
+                    }
+                    writeRes.fold(
+                        onSuccess = {
+                            statusBannerBus.showLocalized(
+                                "对话已导出为 Markdown",
+                                "Chat exported as Markdown"
+                            )
+                        },
+                        onFailure = { err ->
+                            statusBannerBus.showLocalized(
+                                "保存导出文件失败：${err.message}",
+                                "Failed to save exported chat: ${err.message}"
+                            )
+                        }
+                    )
+                },
+                onFailure = { err ->
+                    statusBannerBus.showLocalized(
+                        "导出对话失败：${err.message}",
+                        "Export chat failed: ${err.message}"
+                    )
+                }
+            )
+        }
+    }
+
+    fun stageSessionMarkdownForShare(
+        context: Context,
+        session: SessionSummaryItem,
+        onReady: (File, String) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            runtimeSessionCoordinator.exportSessionMarkdown(
+                sessionId = session.id,
+                title = session.title,
+                cwd = session.cwd
+            ).fold(
+                onSuccess = { markdown ->
+                    val stageRes = runCatching {
+                        val shareDir = File(appContext.cacheDir, DshnStorageManager.SHARE_EXPORTS_DIR_NAME).apply { mkdirs() }
+                        val cutoff = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+                        shareDir.listFiles()?.forEach { old ->
+                            if (old.isFile && old.lastModified() < cutoff) runCatching { old.delete() }
+                        }
+                        val fileName = ChatMarkdownExporter.buildExportFileName(session.title, session.id)
+                        val outFile = File(shareDir, fileName)
+                        outFile.writeText(markdown, Charsets.UTF_8)
+                        outFile to fileName
+                    }
+                    withContext(Dispatchers.Main) {
+                        stageRes.fold(
+                            onSuccess = { (file, name) -> onReady(file, name) },
+                            onFailure = { err ->
+                                statusBannerBus.showLocalized(
+                                    "生成分享文件失败：${err.message}",
+                                    "Failed to prepare share file: ${err.message}"
+                                )
+                            }
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    statusBannerBus.showLocalized(
+                        "导出对话失败：${err.message}",
+                        "Export chat failed: ${err.message}"
+                    )
+                }
+            )
+        }
+    }
 
     fun sendPromptOrCommand(
         input: String,

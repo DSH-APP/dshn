@@ -3,4 +3,7 @@
     <!-- Camera capture target for the attach sheet (P3 of the DSHN redesign): a cache-only dir.
          No CAMERA permission is used; the system camera app writes here via a granted Uri. -->
     <cache-path name="camera" path="camera/" />
+    <!-- Ephemeral staged exports (container files & exported chat Markdown) for Android share sheets.
+         Container rootfs and files/security are never exposed directly through FileProvider. -->
+    <cache-path name="share_exports" path="share-exports/" />
 </paths>

@@ -307,7 +307,10 @@ class EnvironmentCoordinator(
         }
         scope.launch(Dispatchers.IO) {
             val wasRunning = isRuntimeUsable()
-            if (wasRunning) runtimeController.stopRuntime()
+            if (wasRunning) {
+                terminalPty.stop()
+                runtimeController.stopRuntime()
+            }
             val res = envManager.restoreSnapshot(snapshotId)
             statusBannerBus.show(
                 res.fold(
@@ -317,6 +320,52 @@ class EnvironmentCoordinator(
             )
             refreshSnapshots()
             if (wasRunning) _runtimeReattachRequests.tryEmit(Unit)
+        }
+    }
+
+    fun deleteEnvSnapshot(snapshotId: String, onCompleted: (() -> Unit)? = null) {
+        if (isInstallBusy()) {
+            showInstallingBanner()
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val res = envManager.deleteSnapshot(snapshotId)
+            statusBannerBus.show(
+                res.fold(
+                    onSuccess = { freed ->
+                        val sizeText = DshnStorageManager.formatBytes(freed)
+                        t("已删除快照（释放 $sizeText）", "Deleted snapshot (freed $sizeText)")
+                    },
+                    onFailure = { t("删除快照失败：${it.message}", "Failed to delete snapshot: ${it.message}") }
+                )
+            )
+            _snapshots.value = envManager.listSnapshots()
+            onCompleted?.invoke()
+        }
+    }
+
+    fun pruneOldSnapshots(keepLatest: Int = 1, onCompleted: (() -> Unit)? = null) {
+        if (isInstallBusy()) {
+            showInstallingBanner()
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val res = envManager.pruneSnapshots(keepLatest)
+            statusBannerBus.show(
+                res.fold(
+                    onSuccess = { (removed, freed) ->
+                        if (removed > 0) {
+                            val sizeText = DshnStorageManager.formatBytes(freed)
+                            t("已清理 $removed 份旧快照（释放 $sizeText）", "Removed $removed old snapshots (freed $sizeText)")
+                        } else {
+                            t("没有可清理的旧快照", "No old snapshots to remove")
+                        }
+                    },
+                    onFailure = { t("清理快照失败：${it.message}", "Failed to prune snapshots: ${it.message}") }
+                )
+            )
+            _snapshots.value = envManager.listSnapshots()
+            onCompleted?.invoke()
         }
     }
 

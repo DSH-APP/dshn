@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
@@ -103,6 +104,7 @@ fun SettingsHomeScreen(
     onOpenTerminal: () -> Unit,
     onOpenBackground: () -> Unit,
     onOpenEnvironment: () -> Unit,
+    onOpenStorage: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onReopenSetup: () -> Unit,
     onOpenAbout: () -> Unit
@@ -326,6 +328,12 @@ fun SettingsHomeScreen(
                             tr("未就绪", "Not ready")
                         },
                         onClick = onOpenEnvironment
+                    )
+                    SettingsDivider()
+                    SettingsRow(
+                        tr("存储与数据管理", "Storage & data"),
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = onOpenStorage
                     )
                     SettingsDivider()
                     SettingsRow(

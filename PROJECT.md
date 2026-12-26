@@ -237,7 +237,7 @@ APK 已内置离线 Ubuntu `24.04.5` + Node.js `24.22.3` + `@deepseek-ai/dsh@0.3
 | **双渠道正式签名与共存验证** | ✅ 已实测通过 | RC（`dev.dshn.app` · `0.4.0-rc.1` / `40001` · `dshn://` · `DSHN_RC_*`）与 Alpha（`dev.dshn.app.alpha` · `0.5.0-alpha.1` / `50001` · `dshn-alpha://` · `DSHN_ALPHA_*`）已在 `vivo V2352A`（Android 16）实机验证独立 v3 签名并存、并发运行与零冲突 |
 | **双机真机基准回归（O1–O5）** | ✅ 已实测通过 | `vivo V2352A`（Android 16）完成 `0.4.0-rc.1` 深度实测：热启 `76.3 ms`、冷启 `266.0 ms`、全链路 ACP 就绪 `~1.44 s`、容器内命令/文件 I/O 达宿主机大核原生 **85%–100%**、O2 Rust PTY bash 仅 `5.43 MB`（1 线程）、3,000 行洪峰输出 `30 ms` 且 `gfxinfo` 仅 `2.50%` 掉帧（详见 [2026-12-02 基准报告](docs/device-tests/2026-12-02-vivo-v2352a-android16/README.md)） |
 | **设备桥剩余分组（后续迭代）** | ⏳ 待实现 | 补齐原设计的文件交换（`Download/DSHN`）、系统交互（通知/震动/分享/打开链接）、按文字点按与 6 位无线 ADB 配对码（SPAKE2+） |
-| **升级与数据迁移增强（后续迭代）** | ⏳ 待实现 | UI 级 `~/.dsh` 导出/导入备份（防卸载丢数据）、升级支持指定 DSH 版本 + ACP `initialize` 协议冒烟、DSH 语言同步、Material You 动态取色与 GitHub Releases 自动化流水线 |
+| **升级与数据迁移增强（后续迭代）** | 🟡 部分落地 | ✅ 已在 `0.4.0-rc.13` 落地存储与数据管理页、`~/.dsh` 导出/导入备份、容器文件管理与单条对话 Markdown 导出；剩余升级指定 DSH 版本 + ACP `initialize` 协议冒烟、DSH 语言同步、Material You 动态取色与 GitHub Releases 自动化流水线 |
 
 ---
 

@@ -7,6 +7,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.navigation
+import androidx.navigation.toRoute
 import dev.dshn.core.ui.catalog.MotionCatalogScreen
 import kotlinx.serialization.Serializable
 
@@ -35,6 +36,12 @@ data object SettingsBackgroundRoute
 data object SettingsEnvironmentRoute
 
 @Serializable
+data object SettingsStorageRoute
+
+@Serializable
+data class SettingsFileManagerRoute(val initialPath: String = "/root")
+
+@Serializable
 data object SettingsDiagnosticsRoute
 
 @Serializable
@@ -48,6 +55,7 @@ fun NavGraphBuilder.settingsGraph(
     navController: NavController,
     settingsFactory: ViewModelProvider.Factory,
     envDiagFactory: ViewModelProvider.Factory,
+    storageFactory: ViewModelProvider.Factory,
     onBack: () -> Unit,
     onOpenDeviceBridge: () -> Unit,
     onOpenTerminal: () -> Unit,
@@ -73,6 +81,7 @@ fun NavGraphBuilder.settingsGraph(
                 onOpenTerminal = onOpenTerminal,
                 onOpenBackground = { navController.navigate(SettingsBackgroundRoute) { launchSingleTop = true } },
                 onOpenEnvironment = { navController.navigate(SettingsEnvironmentRoute) { launchSingleTop = true } },
+                onOpenStorage = { navController.navigate(SettingsStorageRoute) { launchSingleTop = true } },
                 onOpenDiagnostics = { navController.navigate(SettingsDiagnosticsRoute) { launchSingleTop = true } },
                 onReopenSetup = onReopenSetup,
                 onOpenAbout = { navController.navigate(AboutRoute) { launchSingleTop = true } }
@@ -142,7 +151,44 @@ fun NavGraphBuilder.settingsGraph(
                 viewModelStoreOwner = graphOwner,
                 factory = envDiagFactory
             )
-            EnvironmentSettingsScreen(vm = vm, onBack = onBack)
+            EnvironmentSettingsScreen(
+                vm = vm,
+                onBack = onBack,
+                onOpenStorage = { navController.navigate(SettingsStorageRoute) { launchSingleTop = true } }
+            )
+        }
+
+        composable<SettingsStorageRoute> { entry ->
+            val graphOwner = remember(entry) {
+                runCatching { navController.getBackStackEntry<SettingsGraph>() }.getOrDefault(entry)
+            }
+            val vm: StorageViewModel = viewModel(
+                viewModelStoreOwner = graphOwner,
+                factory = storageFactory
+            )
+            StorageSettingsScreen(
+                vm = vm,
+                onBack = onBack,
+                onOpenFileManager = { path ->
+                    navController.navigate(SettingsFileManagerRoute(initialPath = path)) { launchSingleTop = true }
+                }
+            )
+        }
+
+        composable<SettingsFileManagerRoute> { entry ->
+            val route = entry.toRoute<SettingsFileManagerRoute>()
+            val graphOwner = remember(entry) {
+                runCatching { navController.getBackStackEntry<SettingsGraph>() }.getOrDefault(entry)
+            }
+            val vm: StorageViewModel = viewModel(
+                viewModelStoreOwner = graphOwner,
+                factory = storageFactory
+            )
+            ContainerFileManagerScreen(
+                vm = vm,
+                initialPath = route.initialPath,
+                onBack = onBack
+            )
         }
 
         composable<SettingsDiagnosticsRoute> { entry ->

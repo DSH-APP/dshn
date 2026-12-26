@@ -207,6 +207,10 @@ class EnvironmentDiagnosticsViewModel(
         environmentCoordinator.restoreEnvSnapshot(snapshotId)
     }
 
+    fun deleteEnvSnapshot(snapshotId: String) {
+        environmentCoordinator.deleteEnvSnapshot(snapshotId)
+    }
+
     fun refreshLogsAndStatus() {
         runtimeSessionCoordinator.refreshLogsAndStatus()
     }

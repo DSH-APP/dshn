@@ -2629,6 +2629,72 @@ class RuntimeSessionCoordinator(
 
     suspend fun getRecentLogs(maxLines: Int = 100): List<String> = runtimeController.getRecentLogs(maxLines)
 
+    /**
+     * Renders the specified session (active or historical) as a self-contained Markdown document
+     * for SAF saving or Android share sheets.
+     */
+    suspend fun exportSessionMarkdown(
+        sessionId: String,
+        title: String? = null,
+        cwd: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val isZhLocale = isZh()
+            val summary = _sessions.value.firstOrNull { it.id == sessionId }
+            val resolvedTitle = title?.takeIf { it.isNotBlank() }
+                ?: summary?.title?.takeIf { it.isNotBlank() }
+                ?: if (isZhLocale) "DSHN 对话" else "DSHN Chat"
+            val resolvedCwd = cwd?.takeIf { it.isNotBlank() }
+                ?: summary?.cwd
+                ?: if (sessionId == _activeSessionId.value) _activeCwd.value else null
+
+            val activeMsgs = if (sessionId == _activeSessionId.value) _messages.value else emptyList()
+            if (activeMsgs.isNotEmpty()) {
+                return@runCatching ChatMarkdownExporter.formatUiMessages(
+                    title = resolvedTitle,
+                    sessionId = sessionId,
+                    cwd = resolvedCwd,
+                    messages = activeMsgs,
+                    isZh = isZhLocale
+                )
+            }
+
+            if (!supportsSessionBridge()) {
+                error(
+                    t(
+                        "外部 ACP Agent 不支持从磁盘导出非当前会话",
+                        "External ACP agent does not support exporting inactive sessions"
+                    )
+                )
+            }
+
+            val surface = runtimeController.readSessionSurfaceFromBridge(sessionId)
+            val ok = surface["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+            if (!ok) {
+                val errDetail = surface["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                error(
+                    t(
+                        "无法读取对话记录：$errDetail",
+                        "Unable to read session history: $errDetail"
+                    )
+                )
+            }
+            val eventsArr = surface["events"]?.jsonArray
+                ?: error(t("该对话暂无可导出的消息", "This chat has no messages to export"))
+            val folded = SurfaceHistoryFold.foldEvents(eventsArr, sessionId = sessionId)
+            if (folded.isEmpty()) {
+                error(t("该对话暂无可导出的消息", "This chat has no messages to export"))
+            }
+            ChatMarkdownExporter.formatHistoryTurns(
+                title = resolvedTitle,
+                sessionId = sessionId,
+                cwd = resolvedCwd,
+                turns = folded,
+                isZh = isZhLocale
+            )
+        }
+    }
+
     private fun handleSessionUpdateJson(sessionId: String, jsonText: String) {
         val activeSid = _activeSessionId.value
         val u = runCatching { json.parseToJsonElement(jsonText).jsonObject }.getOrNull() ?: return

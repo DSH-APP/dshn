@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
@@ -112,6 +113,7 @@ internal fun SessionDrawer(
     onNewChat: () -> Unit,
     onNewChatInDir: () -> Unit,
     onOpenSession: (SessionSummaryItem) -> Unit,
+    onExportSession: (SessionSummaryItem) -> Unit = {},
     onOpenPlugins: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenDeviceBridge: () -> Unit,
@@ -413,6 +415,7 @@ internal fun SessionDrawer(
                                 enabled = !sessionBusy,
                                 awaitingInput = item.id in sessionsAwaitingInput,
                                 onOpen = { onOpenSession(item) },
+                                onExport = { onExportSession(item) },
                                 onCopyId = { vm.copyToClipboard("session id", item.id) },
                                 onClose = { vm.closeSession(item.id) },
                                 onToggleArchive = { vm.setSessionArchived(item.id, !isArchived) },
@@ -599,6 +602,7 @@ private fun SessionRow(
     enabled: Boolean,
     awaitingInput: Boolean,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onCopyId: () -> Unit,
     onClose: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -757,6 +761,13 @@ private fun SessionRow(
                                         onClick = { menu = false; onClose() }
                                     )
                                 }
+                            }
+                            DshnStaggeredMenuItem(index = menuIdx++) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("导出对话 (Markdown)", "Export chat (Markdown)")) },
+                                    leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                    onClick = { menu = false; onExport() }
+                                )
                             }
                             DshnStaggeredMenuItem(index = menuIdx++) {
                                 DropdownMenuItem(

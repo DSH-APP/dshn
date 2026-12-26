@@ -1,6 +1,7 @@
 package dev.dshn.feature.chat
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -26,14 +27,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
@@ -56,11 +61,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.dshn.app.runtime.AsrEngine
+import dev.dshn.app.runtime.ChatMarkdownExporter
 import dev.dshn.app.runtime.EnvInstallProgress
 import dev.dshn.app.runtime.ImageAttachmentProcessor
 import dev.dshn.app.runtime.RuntimeLifecycleState
+import dev.dshn.app.runtime.SessionSummaryItem
 import dev.dshn.core.ui.BundledEnvProgressCard
 import dev.dshn.core.ui.ConfirmDialog
+import dev.dshn.core.ui.DshnShape
 import dev.dshn.core.ui.InfoBanner
 import dev.dshn.core.ui.LocalIsZh
 import dev.dshn.core.ui.PillTone
@@ -130,6 +138,8 @@ fun ChatScreen(
     var lastDraftSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var showDirDialog by remember { mutableStateOf(false) }
     var pendingEditDraft by remember { mutableStateOf<String?>(null) }
+    var exportDialogSession by remember { mutableStateOf<SessionSummaryItem?>(null) }
+    var pendingExportSession by remember { mutableStateOf<SessionSummaryItem?>(null) }
     var scrollToBottomNonce by remember { mutableIntStateOf(0) }
     var pendingVoiceAction by remember { mutableStateOf<String?>(null) }
     var lastAutoReadMsgId by remember { mutableStateOf<String?>(null) }
@@ -167,6 +177,15 @@ fun ChatScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) vm.attachFilesFromUris(context, uris)
+    }
+    val chatMarkdownSaver = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        val targetSession = pendingExportSession
+        pendingExportSession = null
+        if (uri != null && targetSession != null) {
+            vm.exportSessionMarkdownToUri(context, targetSession, uri)
+        }
     }
 
     fun launchAlbumPicker() {
@@ -311,6 +330,10 @@ fun ChatScreen(
                 onOpenSession = {
                     closeDrawer()
                     vm.switchToSession(it)
+                },
+                onExportSession = {
+                    closeDrawer()
+                    exportDialogSession = it
                 },
                 onOpenPlugins = {
                     closeDrawer()
@@ -550,6 +573,75 @@ fun ChatScreen(
                 pendingEditDraft = null
             },
             onDismiss = { pendingEditDraft = null }
+        )
+    }
+
+    exportDialogSession?.let { target ->
+        val displayTitle = target.title?.takeIf { it.isNotBlank() } ?: target.id.take(12)
+        AlertDialog(
+            onDismissRequest = { exportDialogSession = null },
+            shape = DshnShape.L,
+            title = { Text(tr("导出对话", "Export chat")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        tr(
+                            "将「$displayTitle」导出为 Markdown（含文字、思考过程与工具调用记录）。",
+                            "Export \"$displayTitle\" as Markdown (including messages, reasoning, and tool calls)."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                exportDialogSession = null
+                                vm.stageSessionMarkdownForShare(context, target) { file, fileName ->
+                                    try {
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/markdown"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            putExtra(Intent.EXTRA_SUBJECT, displayTitle)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, fileName))
+                                    } catch (t: Throwable) {
+                                        vm.showNotice("无法调用系统分享：${t.message}", "Share failed: ${t.message}")
+                                    }
+                                }
+                            },
+                            shape = DshnShape.S,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(tr("系统分享", "Share")) }
+                        Button(
+                            onClick = {
+                                exportDialogSession = null
+                                pendingExportSession = target
+                                val suggested = ChatMarkdownExporter.buildExportFileName(target.title, target.id)
+                                try {
+                                    chatMarkdownSaver.launch(suggested)
+                                } catch (_: ActivityNotFoundException) {
+                                    pendingExportSession = null
+                                    vm.showNotice("系统未提供文件保存器", "No document creator available")
+                                }
+                            },
+                            shape = DshnShape.S,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(tr("保存到手机", "Save .md")) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { exportDialogSession = null }) { Text(tr("取消", "Cancel")) }
+            }
         )
     }
 }

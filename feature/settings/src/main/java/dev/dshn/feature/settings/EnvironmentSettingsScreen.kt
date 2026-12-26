@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +67,8 @@ import java.util.Locale
 @Composable
 fun EnvironmentSettingsScreen(
     vm: EnvironmentDiagnosticsViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenStorage: () -> Unit = {}
 ) {
     val manifest by vm.envManifest.collectAsStateWithLifecycle()
     val appSettings by vm.settings.collectAsStateWithLifecycle()
@@ -89,6 +93,7 @@ fun EnvironmentSettingsScreen(
     var confirmReinstall by remember { mutableStateOf(false) }
     var confirmEnableChroot by remember { mutableStateOf(false) }
     var confirmRestore by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteSnapshot by remember { mutableStateOf<String?>(null) }
     var showManualGuide by rememberSaveable { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
@@ -391,6 +396,12 @@ fun EnvironmentSettingsScreen(
                         onClick = { vm.createEnvSnapshot() },
                         showChevron = false
                     )
+                    SettingsDivider()
+                    SettingsRow(
+                        tr("导出/导入备份与存储管理", "Backup export/import & storage"),
+                        icon = Icons.Rounded.FolderOpen,
+                        onClick = onOpenStorage
+                    )
                     for (snap in snapshots.take(6)) {
                         SettingsDivider()
                         SettingsRow(
@@ -401,7 +412,17 @@ fun EnvironmentSettingsScreen(
                             iconTint = MaterialTheme.colorScheme.secondary,
                             showChevron = false,
                             trailing = {
-                                TextButton(onClick = { confirmRestore = snap.id }) { Text(tr("恢复", "Restore")) }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { confirmRestore = snap.id }) { Text(tr("恢复", "Restore")) }
+                                    IconButton(onClick = { confirmDeleteSnapshot = snap.id }) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = tr("删除快照", "Delete snapshot"),
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         )
                     }
@@ -485,6 +506,16 @@ fun EnvironmentSettingsScreen(
             destructive = true,
             onConfirm = { vm.restoreEnvSnapshot(id) },
             onDismiss = { confirmRestore = null }
+        )
+    }
+    confirmDeleteSnapshot?.let { id ->
+        ConfirmDialog(
+            title = tr("删除该快照？", "Delete snapshot?"),
+            text = tr("删除后无法恢复该历史备份快照，但不影响当前正在使用的对话与环境。", "This permanently removes the saved snapshot without affecting your live chats or runtime."),
+            confirmLabel = tr("删除", "Delete"),
+            destructive = true,
+            onConfirm = { vm.deleteEnvSnapshot(id) },
+            onDismiss = { confirmDeleteSnapshot = null }
         )
     }
 }

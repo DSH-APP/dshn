@@ -128,6 +128,7 @@ fun DshnNavHost(
             navController = navController,
             settingsFactory = appContainer.settingsViewModelFactory,
             envDiagFactory = appContainer.envDiagnosticsViewModelFactory,
+            storageFactory = appContainer.storageViewModelFactory,
             onBack = { navController.popBackStack() },
             onOpenDeviceBridge = { navController.navigate(DeviceBridgeRoute) { launchSingleTop = true } },
             onOpenTerminal = { navController.navigate(TerminalRoute) { launchSingleTop = true } },
